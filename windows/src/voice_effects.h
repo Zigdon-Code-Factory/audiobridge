@@ -15,6 +15,9 @@ struct VoiceGpuDevice {
     int id = -1;
     std::string name;
     uint64_t vramMb = 0;
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
+    bool integrated = false;
 };
 
 struct VoiceSettings {
@@ -22,7 +25,15 @@ struct VoiceSettings {
     static constexpr int ModelFastEnhancerL = 1;
     static constexpr int ModelDpdfNet8 = 2;
     static constexpr int ModelInworldGpu = 3;
-    static constexpr int ModelCount = 4;
+    static constexpr int ModelFastEnhancerV5 = 4;
+    static constexpr int ModelGarbleV6 = 5;
+    static constexpr int ModelFastEnhancerV5Gpu = 6;
+    static constexpr int ModelGarbleV6Gpu = 7;
+    static constexpr int ModelCount = 8;
+
+    static constexpr bool usesGpu(int model) {
+        return model == ModelInworldGpu || model == ModelFastEnhancerV5Gpu || model == ModelGarbleV6Gpu;
+    }
 
     bool noise = true;
     int strength = 100;
@@ -76,12 +87,13 @@ public:
 private:
     void run();
     void previewRun();
+    void telemetryRun();
     void requestPreview();
     void deliver(const std::vector<float>& samples);
     std::wstring modelDir_;
     Sink sink_;
     mutable std::mutex mutex_;
-    std::condition_variable wake_, previewWake_;
+    std::condition_variable wake_, previewWake_, telemetryWake_;
     VoiceSettings settings_;
     std::deque<float> queue_;
     std::vector<float> original_, processed_;
@@ -90,6 +102,10 @@ private:
     unsigned generation_ = 0, clipRevision_ = 0, dropped_ = 0;
     unsigned streamGeneration_ = 0;
     int activeGpu_ = -1;
+    std::string cpuName_;
+    unsigned cpuCores_ = 1;
+    double cpuUsagePct_ = 0.0, gpuUsagePct_ = 0.0;
+    bool telemetryReady_ = false;
     std::vector<VoiceGpuDevice> gpuDevices_;
     std::chrono::steady_clock::time_point oldestPushAt_{};
     bool hasQueuedPush_ = false;
@@ -99,5 +115,5 @@ private:
     bool hasOverflow_ = false;
     double modelDelayMs_ = 0.0, processMs_ = 0.0, pipelineMs_ = 0.0, rtf_ = 0.0;
     std::string error_, previewError_;
-    std::thread worker_, previewWorker_;
+    std::thread worker_, previewWorker_, telemetryWorker_;
 };

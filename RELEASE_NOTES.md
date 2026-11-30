@@ -1,6 +1,12 @@
-# AudioBridge 0.2.6
+# AudioBridge 0.2.7
 
-Fixes AirPods double-tap mute/unmute reliability on Android 16+ and prevents stale `MainActivity` destruction from dropping native-to-Flutter state updates (such as in-app `Mic On` / `Mic Off` feedback and PC control sync).
+Windows adds two 48 kHz microphone cleanup models. Open **Audio Processing → Model & rendering device** to choose a model and processor.
+
+## New in 0.2.7
+
+- **FastEnhancer-L v5 (Fine-tune)** is trained for speech in noisy calls. It defaults to CPU and can also run on a selected DirectML GPU. Stock FastEnhancer-L remains available as a separate CPU option.
+- **GarbleRestoreNet v6 (Distilled)** is trained with FastEnhancer-L v5 as its teacher. It adds 10 ms of model delay and runs on CPU or DirectML.
+- The Windows interface shows the selected processor, its live utilization and the model delay. Android 0.2.7 (build 13) accompanies the Windows release.
 
 ## New in 0.2.6
 
@@ -107,14 +113,9 @@ Fixes AirPods double-tap mute/unmute reliability on Android 16+ and prevents sta
   user-writable folder and run `audiobridge.exe`. Keep its updater, runtime DLLs
   and `voice-models` folder together. WebView2 is required.
 - **Android:** install `AudioBridge-Android.apk` over the existing app; no uninstall
-  is needed. The display version is 0.2.6; Android build 12 upgrades build 11.
+  is needed. Android 0.2.7 build 13 upgrades build 12.
   This sideload build retains the existing signing identity.
-- **Upgrading Windows from 0.2.4 or earlier:** extract `AudioBridge-Windows-x64.zip`
-  manually once over your existing folder (keeping your existing settings/pairings
-  files). Because 0.2.5 introduces DirectML and three new ONNX voice models, older
-  Windows updaters reject the expanded bundle; future updates from 0.2.5+ work
-  normally via the in-app updater. Android in-app updates from 0.2.4 work directly.
-  Phone and Windows updates remain separate.
+- **Upgrading Windows from 0.2.6 or earlier** requires one manual ZIP installation because those updaters reject the new model filenames. Close AudioBridge, then extract the entire Windows ZIP over your current application folder to keep your settings and pairings. Android can use its in-app updater.
 - A calling-app microphone still needs a working VB-CABLE or AudioBridge virtual
   microphone setup. This release does not install drivers or alter Windows defaults.
 

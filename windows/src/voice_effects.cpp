@@ -1,12 +1,17 @@
 #include "voice_effects.h"
 #include <onnxruntime_cxx_api.h>
-#ifdef AUDIOBRIDGE_HAS_DIRECTML
+#ifdef _WIN32
 #include <Windows.h>
+#include <Pdh.h>
+#include <PdhMsg.h>
+#endif
+#ifdef AUDIOBRIDGE_HAS_DIRECTML
 #include <dml_provider_factory.h>
 #include <dxgi.h>
 #endif
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -14,6 +19,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -22,6 +28,7 @@ namespace {
 constexpr size_t DefaultHop = 512, Rate = 48000, MaxClip = 10 * Rate;
 constexpr size_t DfnHop = 512, DfnDelay = 1536;
 constexpr size_t FastEnhancerHop = 200, FastEnhancerDelay = 824;
+constexpr size_t GarbleHop = 480, GarbleDelay = 480;
 constexpr size_t DpdfWin = 960, DpdfHop = 480, DpdfBins = DpdfWin / 2 + 1, DpdfDelay = 2400;
 constexpr size_t InworldWin = 2048, InworldHop = 480, InworldStepFrames = 2, InworldBatchHop = InworldHop * InworldStepFrames;
 constexpr size_t InworldBins = InworldWin / 2 + 1;
@@ -33,7 +40,11 @@ constexpr double Pi = 3.14159265358979323846;
 
 size_t modelHop(int model) {
     switch (model) {
-    case VoiceSettings::ModelFastEnhancerL: return FastEnhancerHop;
+    case VoiceSettings::ModelFastEnhancerL:
+    case VoiceSettings::ModelFastEnhancerV5:
+    case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerHop;
+    case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelGarbleV6Gpu: return GarbleHop;
     case VoiceSettings::ModelDpdfNet8: return DpdfHop;
     case VoiceSettings::ModelInworldGpu: return InworldBatchHop;
     default: return DfnHop;
@@ -41,7 +52,11 @@ size_t modelHop(int model) {
 }
 size_t modelDelay(int model) {
     switch (model) {
-    case VoiceSettings::ModelFastEnhancerL: return FastEnhancerDelay;
+    case VoiceSettings::ModelFastEnhancerL:
+    case VoiceSettings::ModelFastEnhancerV5:
+    case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerDelay;
+    case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelGarbleV6Gpu: return GarbleDelay;
     case VoiceSettings::ModelDpdfNet8: return DpdfDelay;
     case VoiceSettings::ModelInworldGpu: return InworldDelay;
     default: return DfnDelay;
@@ -54,10 +69,14 @@ Ort::SessionOptions sessionOptions(int intraThreads = 1) {
     options.SetIntraOpNumThreads(intraThreads);
     options.SetInterOpNumThreads(1);
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    if (intraThreads > 1) {
+        // Avoid busy-spinning worker threads between 4-10 ms audio hops (which wastes ~1 full CPU core).
+        options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+    }
     return options;
 }
 
-#ifdef AUDIOBRIDGE_HAS_DIRECTML
+#ifdef _WIN32
 std::string wideToUtf8(const wchar_t* text) {
     if (!text || !*text) return {};
     const int len = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
@@ -67,6 +86,45 @@ std::string wideToUtf8(const wchar_t* text) {
     return out;
 }
 
+std::string readCpuName() {
+    HKEY key = nullptr;
+    std::string name;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &key) == ERROR_SUCCESS) {
+        wchar_t buf[256]{};
+        DWORD size = sizeof(buf) - sizeof(wchar_t);
+        DWORD type = 0;
+        if (RegQueryValueExW(key, L"ProcessorNameString", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            name = wideToUtf8(buf);
+        }
+        RegCloseKey(key);
+    }
+    while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r' || name.back() == '\n'))
+        name.pop_back();
+    size_t start = 0;
+    while (start < name.size() && (name[start] == ' ' || name[start] == '\t')) ++start;
+    if (start > 0) name.erase(0, start);
+    return name.empty() ? "CPU" : name;
+}
+
+unsigned logicalCpuCount() {
+    SYSTEM_INFO si{};
+    GetNativeSystemInfo(&si);
+    return si.dwNumberOfProcessors > 0 ? static_cast<unsigned>(si.dwNumberOfProcessors) : 1u;
+}
+
+uint64_t fileTimeTo100ns(const FILETIME& ft) {
+    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
+}
+#else
+std::string readCpuName() { return "CPU"; }
+unsigned logicalCpuCount() {
+    const unsigned n = std::thread::hardware_concurrency();
+    return n > 0 ? n : 1u;
+}
+#endif
+
+#ifdef AUDIOBRIDGE_HAS_DIRECTML
 std::vector<VoiceGpuDevice> listDmlDevices() {
     std::vector<VoiceGpuDevice> devices;
     IDXGIFactory1* factory = nullptr;
@@ -82,6 +140,9 @@ std::vector<VoiceGpuDevice> listDmlDevices() {
             dev.id = static_cast<int>(idx);
             dev.name = wideToUtf8(desc.Description);
             dev.vramMb = static_cast<uint64_t>(desc.DedicatedVideoMemory) / (1024ULL * 1024ULL);
+            dev.luidLow = static_cast<uint32_t>(desc.AdapterLuid.LowPart);
+            dev.luidHigh = static_cast<int32_t>(desc.AdapterLuid.HighPart);
+            dev.integrated = (dev.vramMb > 0 && dev.vramMb < 4096);
             devices.push_back(std::move(dev));
         }
         adapter->Release();
@@ -386,12 +447,27 @@ struct VoiceDsp::Impl {
     std::vector<std::vector<int64_t>> dfnShapes;
     std::vector<std::vector<float>> dfnStates;
 
-    // FastEnhancer-L 48k (model 1)
-    std::unique_ptr<Ort::Session> fe;
-    std::vector<std::string> feInputNames, feOutputNames;
-    std::vector<const char*> feInputs, feOutputs;
-    std::vector<std::vector<int64_t>> feShapes;
-    std::vector<std::vector<float>> feStates;
+    // These exports accept one waveform hop and return the updated state tensors in input order.
+    struct WaveformRunner {
+        int model = -1, requestedGpu = -1, deviceId = -1;
+        std::unique_ptr<Ort::Session> session;
+        std::vector<std::string> inputNames, outputNames;
+        std::vector<const char*> inputs, outputs;
+        std::vector<std::vector<int64_t>> shapes;
+        std::vector<std::vector<float>> states;
+
+        void reset() {
+            states.clear();
+            if (!session) return;
+            for (size_t i = 1; i < shapes.size(); ++i) {
+                size_t count = 1;
+                for (auto d : shapes[i]) count *= static_cast<size_t>(d);
+                states.emplace_back(count, 0.f);
+            }
+        }
+    };
+
+    WaveformRunner waveform;
 
     // DPDFNet8 HR 48k (model 2)
     std::unique_ptr<Ort::Session> dpdf;
@@ -467,9 +543,21 @@ struct VoiceDsp::Impl {
     }
 
     void ensureModel(int model, int gpuDevice = -1) {
+        if (inworld && model != VoiceSettings::ModelInworldGpu) releaseInworld();
+        if (waveform.deviceId >= 0 && waveform.model != model) waveform = {};
         switch (model) {
         case VoiceSettings::ModelFastEnhancerL:
-            if (!fe) loadFastEnhancer();
+            loadWaveform(model, -1, L"fastenhancer_l.onnx");
+            break;
+        case VoiceSettings::ModelFastEnhancerV5:
+            loadWaveform(model, -1, L"fastenhancer_zoom_ft_v5.onnx");
+            break;
+        case VoiceSettings::ModelFastEnhancerV5Gpu:
+            loadWaveform(model, gpuDevice, L"fastenhancer_zoom_ft_v5_dml.onnx");
+            break;
+        case VoiceSettings::ModelGarbleV6:
+        case VoiceSettings::ModelGarbleV6Gpu:
+            loadWaveform(model, VoiceSettings::usesGpu(model) ? gpuDevice : -1, L"garble_v6_distilled_streaming.onnx");
             break;
         case VoiceSettings::ModelDpdfNet8:
             if (!dpdf) loadDpdfNet();
@@ -517,9 +605,22 @@ struct VoiceDsp::Impl {
         resetDfnState();
     }
 
-    void loadFastEnhancer() {
-        auto session = std::make_unique<Ort::Session>(
-            environment(), (std::filesystem::path(modelDir)/L"fastenhancer_l.onnx").c_str(), sessionOptions(2));
+    void loadWaveform(int model, int requestedGpu, const wchar_t* filename) {
+        if (waveform.model == model && waveform.requestedGpu == requestedGpu) return;
+        const auto modelPath = std::filesystem::path(modelDir) / filename;
+        if (!std::filesystem::exists(modelPath))
+            throw std::runtime_error(std::string("Missing voice-models/") + wideToUtf8(filename));
+        int deviceId = -1;
+        auto options = sessionOptions(2);
+        if (VoiceSettings::usesGpu(model)) {
+#ifdef AUDIOBRIDGE_HAS_DIRECTML
+            deviceId = resolveDmlDeviceId(requestedGpu);
+            options = dmlSessionOptions(deviceId);
+#else
+            throw std::runtime_error("GPU noise removal requires a DirectML build");
+#endif
+        }
+        auto session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), options);
         Ort::AllocatorWithDefaultOptions allocator;
         std::vector<std::string> inNames, outNames;
         std::vector<std::vector<int64_t>> shapes;
@@ -530,19 +631,28 @@ struct VoiceDsp::Impl {
         for (size_t i = 0; i < session->GetOutputCount(); ++i)
             outNames.emplace_back(session->GetOutputNameAllocated(i, allocator).get());
         if (inNames.size() < 2 || outNames.size() != inNames.size() ||
-            shapes[0].size() != 2 || shapes[0][0] != 1 || shapes[0][1] != static_cast<int64_t>(FastEnhancerHop))
-            throw std::runtime_error("Unsupported FastEnhancer-L model signature");
-        for (size_t i = 1; i < shapes.size(); ++i)
-            for (auto d : shapes[i])
-                if (d <= 0) throw std::runtime_error("Dynamic FastEnhancer-L state shape");
-        fe = std::move(session);
-        feInputNames = std::move(inNames);
-        feOutputNames = std::move(outNames);
-        feShapes = std::move(shapes);
-        feInputs.clear(); feOutputs.clear();
-        for (const auto& n : feInputNames) feInputs.push_back(n.c_str());
-        for (const auto& n : feOutputNames) feOutputs.push_back(n.c_str());
-        resetFastEnhancerState();
+            shapes[0] != std::vector<int64_t>{1, static_cast<int64_t>(modelHop(model))})
+            throw std::runtime_error("Unsupported waveform signature in " + wideToUtf8(filename));
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            auto output = session->GetOutputTypeInfo(i);
+            auto tensor = output.GetTensorTypeAndShapeInfo();
+            if (session->GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                tensor.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || tensor.GetShape() != shapes[i] ||
+                std::any_of(shapes[i].begin(), shapes[i].end(), [](int64_t d) { return d <= 0; }))
+                throw std::runtime_error("Incompatible waveform state in " + wideToUtf8(filename));
+        }
+        WaveformRunner runner;
+        runner.model = model;
+        runner.requestedGpu = requestedGpu;
+        runner.deviceId = deviceId;
+        runner.session = std::move(session);
+        runner.inputNames = std::move(inNames);
+        runner.outputNames = std::move(outNames);
+        runner.shapes = std::move(shapes);
+        for (const auto& n : runner.inputNames) runner.inputs.push_back(n.c_str());
+        for (const auto& n : runner.outputNames) runner.outputs.push_back(n.c_str());
+        runner.reset();
+        waveform = std::move(runner);
     }
 
     void loadDpdfNet() {
@@ -713,15 +823,6 @@ struct VoiceDsp::Impl {
         }
     }
 
-    void resetFastEnhancerState() {
-        feStates.clear();
-        if (!fe) return;
-        for (size_t i = 1; i < feShapes.size(); ++i) {
-            size_t count = 1;
-            for (auto d : feShapes[i]) count *= static_cast<size_t>(d);
-            feStates.emplace_back(count, 0.f);
-        }
-    }
 
     void resetDpdfState() {
         if (dpdf) dpdfState = dpdfInitState;
@@ -744,7 +845,7 @@ struct VoiceDsp::Impl {
     void reset(size_t delaySamples) {
         currentDelay = delaySamples;
         resetDfnState();
-        resetFastEnhancerState();
+        waveform.reset();
         resetDpdfState();
         resetInworldState();
         pending.clear();
@@ -854,18 +955,19 @@ struct VoiceDsp::Impl {
 
     std::vector<float> runDenoiser(const std::vector<float>& frame, int model) {
         if (model == VoiceSettings::ModelInworldGpu) return runInworld(frame);
-        if (model == VoiceSettings::ModelFastEnhancerL) {
+        if (model == waveform.model) {
+            auto& runner = waveform;
             std::vector<float> in(frame);
             std::vector<Ort::Value> values;
-            values.reserve(feShapes.size());
-            values.push_back(Ort::Value::CreateTensor<float>(memory, in.data(), in.size(), feShapes[0].data(), feShapes[0].size()));
-            for (size_t i = 0; i < feStates.size(); ++i)
-                values.push_back(Ort::Value::CreateTensor<float>(memory, feStates[i].data(), feStates[i].size(), feShapes[i+1].data(), feShapes[i+1].size()));
-            auto result = fe->Run(Ort::RunOptions{nullptr}, feInputs.data(), values.data(), values.size(), feOutputs.data(), feOutputs.size());
-            std::vector<float> out(FastEnhancerHop);
-            std::copy_n(result[0].GetTensorData<float>(), FastEnhancerHop, out.begin());
-            for (size_t i = 0; i < feStates.size(); ++i)
-                std::copy_n(result[i+1].GetTensorData<float>(), feStates[i].size(), feStates[i].begin());
+            values.reserve(runner.shapes.size());
+            values.push_back(Ort::Value::CreateTensor<float>(memory, in.data(), in.size(), runner.shapes[0].data(), runner.shapes[0].size()));
+            for (size_t i = 0; i < runner.states.size(); ++i)
+                values.push_back(Ort::Value::CreateTensor<float>(memory, runner.states[i].data(), runner.states[i].size(), runner.shapes[i+1].data(), runner.shapes[i+1].size()));
+            auto result = runner.session->Run(Ort::RunOptions{nullptr}, runner.inputs.data(), values.data(), values.size(), runner.outputs.data(), runner.outputs.size());
+            std::vector<float> out(frame.size());
+            std::copy_n(result[0].GetTensorData<float>(), out.size(), out.begin());
+            for (size_t i = 0; i < runner.states.size(); ++i)
+                std::copy_n(result[i+1].GetTensorData<float>(), runner.states[i].size(), runner.states[i].begin());
             return out;
         }
         if (model == VoiceSettings::ModelDpdfNet8) {
@@ -966,8 +1068,13 @@ std::vector<VoiceGpuDevice> VoiceDsp::enumerateGpuDevices() {
 #endif
 }
 void VoiceDsp::reset() { impl_->reset(); }
-void VoiceDsp::releaseGpu() { impl_->releaseInworld(); }
-int VoiceDsp::activeGpuDevice() const { return impl_->inworldDeviceId; }
+void VoiceDsp::releaseGpu() {
+    if (impl_->waveform.deviceId >= 0) impl_->waveform = {};
+    impl_->releaseInworld();
+}
+int VoiceDsp::activeGpuDevice() const {
+    return impl_->waveform.deviceId >= 0 ? impl_->waveform.deviceId : impl_->inworldDeviceId;
+}
 std::vector<float> VoiceDsp::process(const float* samples,size_t count,VoiceSettings s) {
     auto& p=*impl_;
     s.model = std::clamp(s.model, 0, VoiceSettings::ModelCount - 1);
@@ -977,11 +1084,11 @@ std::vector<float> VoiceDsp::process(const float* samples,size_t count,VoiceSett
     if (!p.haveSettings) {
         if (p.currentDelay != delaySamples) p.reset(delaySamples);
     } else if (p.previous.noise!=s.noise || p.previous.gate!=s.gate ||
-               (s.noise && (p.previous.model!=s.model || (s.model==VoiceSettings::ModelInworldGpu && p.previous.gpuDevice!=s.gpuDevice)))) {
+               (s.noise && (p.previous.model!=s.model || (VoiceSettings::usesGpu(s.model) && p.previous.gpuDevice!=s.gpuDevice)))) {
         p.reset(delaySamples);
     }
     p.previous=s; p.haveSettings=true;
-    p.pending.insert(p.pending.end(),samples,samples+count);
+    if (count) p.pending.insert(p.pending.end(),samples,samples+count);
     std::vector<float> out;
     size_t consumed=0;
     while (p.pending.size()-consumed>=hopSize) {
@@ -997,6 +1104,7 @@ std::vector<float> VoiceDsp::render(const std::vector<float>& clip,VoiceSettings
     const size_t hopSize = s.noise ? modelHop(s.model) : DefaultHop;
     const size_t shift = s.noise ? modelDelay(s.model) : 0;
     if (s.noise) impl_->ensureModel(s.model, s.gpuDevice);
+    else if (activeGpuDevice() >= 0) releaseGpu();
     impl_->reset(shift);
     std::vector<float> padded=clip;
     padded.resize(((clip.size()+shift+hopSize-1)/hopSize)*hopSize,0.f);
@@ -1005,14 +1113,17 @@ std::vector<float> VoiceDsp::render(const std::vector<float>& clip,VoiceSettings
 }
 
 VoiceEffects::VoiceEffects(const std::wstring& dir,VoiceSettings s,Sink sink)
-    : modelDir_(dir),sink_(std::move(sink)),settings_(s),gpuDevices_(VoiceDsp::enumerateGpuDevices()),
-      worker_(&VoiceEffects::run,this),previewWorker_(&VoiceEffects::previewRun,this) {}
+    : modelDir_(dir),sink_(std::move(sink)),settings_(s),cpuName_(readCpuName()),cpuCores_(logicalCpuCount()),
+      gpuDevices_(VoiceDsp::enumerateGpuDevices()),
+      worker_(&VoiceEffects::run,this),previewWorker_(&VoiceEffects::previewRun,this),
+      telemetryWorker_(&VoiceEffects::telemetryRun,this) {}
 VoiceEffects::~VoiceEffects() { stop(); }
 void VoiceEffects::stop() {
     { std::lock_guard<std::mutex> lock(mutex_); running_=false; }
-    wake_.notify_all(); previewWake_.notify_all();
+    wake_.notify_all(); previewWake_.notify_all(); telemetryWake_.notify_all();
     if (worker_.joinable()) worker_.join();
     if (previewWorker_.joinable()) previewWorker_.join();
+    if (telemetryWorker_.joinable()) telemetryWorker_.join();
 }
 void VoiceEffects::push(const float* samples,unsigned count) {
     if (!samples || !count) return;
@@ -1096,7 +1207,7 @@ void VoiceEffects::run() {
             std::lock_guard<std::mutex> lock(mutex_);
             ready_ = true;
             recoverable_ = false;
-            activeGpu_ = dsp->activeGpuDevice();
+            activeGpu_ = initSettings.noise ? dsp->activeGpuDevice() : -1;
             printf("[VOICE] Initialized model=%d gpu=%d (activeGpu=%d)\n", initSettings.model, initSettings.gpuDevice, activeGpu_);
         } catch (const std::exception& e) {
             dsp->releaseGpu();
@@ -1124,11 +1235,11 @@ void VoiceEffects::run() {
     std::chrono::steady_clock::time_point pendingStartAt{};
     auto needsReload = [&](const VoiceSettings& cfg) {
         if (!dsp) return false;
-        if (!cfg.noise) return failedModel >= 0;
+        if (!cfg.noise) return failedModel >= 0 || dsp->activeGpuDevice() >= 0;
         if (cfg.model == failedModel && cfg.gpuDevice == failedGpu) return false;
         if (failedModel >= 0) return true;
         if (cfg.model != loadedModel) return true;
-        return cfg.model == VoiceSettings::ModelInworldGpu && cfg.gpuDevice != loadedGpu;
+        return VoiceSettings::usesGpu(cfg.model) && cfg.gpuDevice != loadedGpu;
     };
     for (;;) {
         std::vector<float> block; VoiceSettings s; bool reset; unsigned streamGeneration;
@@ -1149,10 +1260,16 @@ void VoiceEffects::run() {
             try {
                 if (dsp && !isFailedBackend) {
                     if (needsReload(s)) {
+                        if (!s.noise || !VoiceSettings::usesGpu(s.model)) {
+                            dsp->releaseGpu();
+                        }
                         if (s.noise) {
                             dsp->process(nullptr, 0, s);
                             loadedModel = s.model;
                             loadedGpu = s.gpuDevice;
+                        } else {
+                            loadedModel = -1;
+                            loadedGpu = -2;
                         }
                         failedModel = -1;
                         failedGpu = -2;
@@ -1160,7 +1277,7 @@ void VoiceEffects::run() {
                         error_.clear();
                         ready_ = true;
                         recoverable_ = false;
-                        activeGpu_ = dsp->activeGpuDevice();
+                        activeGpu_ = (s.noise && VoiceSettings::usesGpu(s.model)) ? dsp->activeGpuDevice() : -1;
                         printf("[VOICE] Switched to model=%d gpu=%d (activeGpu=%d)\n", s.model, s.gpuDevice, activeGpu_);
                     }
                     if (reset) dsp->reset();
@@ -1181,6 +1298,8 @@ void VoiceEffects::run() {
         try {
             if (dsp && !isFailedBackend) {
                 if (reset) dsp->reset();
+                if ((!s.noise || !VoiceSettings::usesGpu(s.model)) && dsp->activeGpuDevice() >= 0)
+                    dsp->releaseGpu();
                 if (!hasPendingStart && havePushAt) {
                     pendingStartAt = pushAt;
                     hasPendingStart = true;
@@ -1190,6 +1309,7 @@ void VoiceEffects::run() {
                 const auto t1 = std::chrono::steady_clock::now();
                 const double elapsedMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
                 if (s.noise) { loadedModel = s.model; loadedGpu = s.gpuDevice; }
+                const int activeGpuNow = (s.noise && VoiceSettings::usesGpu(s.model)) ? dsp->activeGpuDevice() : -1;
                 if (failedModel >= 0) {
                     failedModel = -1; failedGpu = -2;
                     std::lock_guard<std::mutex> lock(mutex_);
@@ -1204,7 +1324,7 @@ void VoiceEffects::run() {
                     const double outAudioMs = static_cast<double>(out.size()) * 1000.0 / static_cast<double>(Rate);
                     const double sampleRtf = outAudioMs > 0.0 ? (elapsedMs / outAudioMs) : 0.0;
                     std::lock_guard<std::mutex> lock(mutex_);
-                    activeGpu_ = dsp->activeGpuDevice();
+                    activeGpu_ = activeGpuNow;
                     modelDelayMs_ = delayMs;
                     if (!hasProcessed_) {
                         processMs_ = elapsedMs;
@@ -1219,7 +1339,7 @@ void VoiceEffects::run() {
                     hasProcessed_ = true;
                 } else {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    activeGpu_ = dsp->activeGpuDevice();
+                    activeGpu_ = activeGpuNow;
                 }
                 ++statBlocks;
                 statSamples += block.size();
@@ -1227,11 +1347,12 @@ void VoiceEffects::run() {
                 if (elapsedMs > statMaxMs) statMaxMs = elapsedMs;
                 if (std::chrono::duration_cast<std::chrono::seconds>(t1 - lastStats).count() >= 5 && statBlocks > 0) {
                     unsigned droppedNow = 0;
-                    { std::lock_guard<std::mutex> lock(mutex_); droppedNow = dropped_; }
+                    double cpuPctNow = 0.0, gpuPctNow = 0.0;
+                    { std::lock_guard<std::mutex> lock(mutex_); droppedNow = dropped_; cpuPctNow = cpuUsagePct_; gpuPctNow = gpuUsagePct_; }
                     const double audioMs = static_cast<double>(statSamples) * 1000.0 / 48000.0;
-                    printf("[VOICE] Stats: model=%d gpu=%d blocks=%llu avg=%.2fms max=%.2fms rtf=%.3fx dropped=%u\n",
-                           s.noise ? s.model : -1, dsp->activeGpuDevice(), statBlocks, statTotalMs / statBlocks, statMaxMs,
-                           audioMs > 0.0 ? statTotalMs / audioMs : 0.0, droppedNow);
+                    printf("[VOICE] Stats: model=%d gpu=%d blocks=%llu avg=%.2fms max=%.2fms rtf=%.3fx cpu=%.1f%% gpuUtil=%.1f%% dropped=%u\n",
+                           s.noise ? s.model : -1, activeGpuNow, statBlocks, statTotalMs / statBlocks, statMaxMs,
+                           audioMs > 0.0 ? statTotalMs / audioMs : 0.0, cpuPctNow, gpuPctNow, droppedNow);
                     statBlocks = 0; statSamples = 0; statTotalMs = 0.0; statMaxMs = 0.0;
                     lastStats = t1;
                 }
@@ -1281,7 +1402,7 @@ void VoiceEffects::previewRun() {
             clip=original_; s=settings_; generation=generation_; renderPending_=false; rendering_=true;
         }
         try {
-            if (!dsp) dsp=std::make_unique<VoiceDsp>(modelDir_, s.model, s.gpuDevice);
+            if (!dsp) dsp=std::make_unique<VoiceDsp>(modelDir_, -1);
             auto out=dsp->render(clip,s);
             std::lock_guard<std::mutex> lock(mutex_);
             if (generation==generation_) { processed_=std::move(out); ++clipRevision_; }
@@ -1292,6 +1413,130 @@ void VoiceEffects::previewRun() {
         std::lock_guard<std::mutex> lock(mutex_); rendering_=false;
     }
 }
+void VoiceEffects::telemetryRun() {
+#ifdef _WIN32
+    PDH_HQUERY pdhQuery = nullptr;
+    PDH_HCOUNTER pdhGpuCounter = nullptr;
+    if (PdhOpenQueryW(nullptr, 0, &pdhQuery) == ERROR_SUCCESS) {
+        wchar_t counterPath[128]{};
+        swprintf_s(counterPath, L"\\GPU Engine(pid_%lu_*)\\Utilization Percentage", GetCurrentProcessId());
+        if (PdhAddEnglishCounterW(pdhQuery, counterPath, 0, &pdhGpuCounter) == ERROR_SUCCESS) {
+            PdhCollectQueryData(pdhQuery);
+        } else {
+            PdhCloseQuery(pdhQuery);
+            pdhQuery = nullptr;
+            pdhGpuCounter = nullptr;
+        }
+    }
+
+    FILETIME createFt{}, exitFt{}, prevKernelFt{}, prevUserFt{};
+    bool havePrevCpu = GetProcessTimes(GetCurrentProcess(), &createFt, &exitFt, &prevKernelFt, &prevUserFt) != 0;
+    auto prevWall = std::chrono::steady_clock::now();
+    bool firstSample = true;
+
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            const auto interval = firstSample ? std::chrono::milliseconds(500) : std::chrono::milliseconds(1000);
+            telemetryWake_.wait_for(lock, interval, [&] { return !running_; });
+            if (!running_) break;
+        }
+        firstSample = false;
+
+        double cpuPct = 0.0;
+        const auto nowWall = std::chrono::steady_clock::now();
+        FILETIME curKernelFt{}, curUserFt{};
+        if (GetProcessTimes(GetCurrentProcess(), &createFt, &exitFt, &curKernelFt, &curUserFt) != 0) {
+            if (havePrevCpu) {
+                const uint64_t prevCpu = fileTimeTo100ns(prevKernelFt) + fileTimeTo100ns(prevUserFt);
+                const uint64_t curCpu = fileTimeTo100ns(curKernelFt) + fileTimeTo100ns(curUserFt);
+                const double wall100ns = std::chrono::duration<double>(nowWall - prevWall).count() * 1e7;
+                if (curCpu >= prevCpu && wall100ns > 0.0 && cpuCores_ > 0) {
+                    cpuPct = (static_cast<double>(curCpu - prevCpu) / (wall100ns * static_cast<double>(cpuCores_))) * 100.0;
+                    cpuPct = std::clamp(cpuPct, 0.0, 100.0);
+                }
+            }
+            prevKernelFt = curKernelFt;
+            prevUserFt = curUserFt;
+            prevWall = nowWall;
+            havePrevCpu = true;
+        }
+
+        int activeGpuNow = -1;
+        bool haveTargetLuid = false;
+        uint32_t targetLuidLow = 0;
+        int32_t targetLuidHigh = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            activeGpuNow = activeGpu_;
+            if (activeGpuNow >= 0) {
+                for (const auto& d : gpuDevices_) {
+                    if (d.id == activeGpuNow) {
+                        targetLuidLow = d.luidLow;
+                        targetLuidHigh = d.luidHigh;
+                        haveTargetLuid = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        double gpuPct = 0.0;
+        if (pdhQuery && pdhGpuCounter && PdhCollectQueryData(pdhQuery) == ERROR_SUCCESS) {
+            DWORD bufSize = 0, itemCount = 0;
+            const PDH_STATUS sizeStatus = PdhGetFormattedCounterArrayW(pdhGpuCounter, PDH_FMT_DOUBLE, &bufSize, &itemCount, nullptr);
+            if (sizeStatus == static_cast<PDH_STATUS>(PDH_MORE_DATA) && bufSize > 0 && itemCount > 0) {
+                std::vector<uint8_t> rawBuf(bufSize);
+                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(rawBuf.data());
+                if (PdhGetFormattedCounterArrayW(pdhGpuCounter, PDH_FMT_DOUBLE, &bufSize, &itemCount, items) == ERROR_SUCCESS) {
+                    std::string targetNeedle;
+                    if (haveTargetLuid) {
+                        char luidBuf[64]{};
+                        snprintf(luidBuf, sizeof(luidBuf), "luid_0x%08x_0x%08x_",
+                                 static_cast<uint32_t>(targetLuidHigh), targetLuidLow);
+                        targetNeedle = luidBuf;
+                    }
+                    // Group by (adapter LUID, engine type) just like Windows Task Manager:
+                    // sum utilization per engine type on an adapter, then take max across engine types.
+                    std::map<std::string, double> targetEngineSums;
+                    std::map<std::string, double> allEngineSums;
+                    for (DWORD i = 0; i < itemCount; ++i) {
+                        if (items[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA &&
+                            items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
+                            continue;
+                        const double val = items[i].FmtValue.doubleValue;
+                        if (!std::isfinite(val) || val <= 0.0) continue;
+                        std::string inst = wideToUtf8(items[i].szName);
+                        for (char& ch : inst) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        const size_t luidPos = inst.find("luid_");
+                        const size_t physPos = inst.find("_phys_");
+                        const std::string luidKey = (luidPos != std::string::npos && physPos != std::string::npos && physPos > luidPos)
+                            ? inst.substr(luidPos, physPos - luidPos) : std::string("all");
+                        const size_t engPos = inst.find("engtype_");
+                        const std::string engKey = (engPos != std::string::npos) ? inst.substr(engPos + 8) : std::string("other");
+                        allEngineSums[luidKey + "|" + engKey] += val;
+                        if (!targetNeedle.empty() && inst.find(targetNeedle) != std::string::npos) {
+                            targetEngineSums[engKey] += val;
+                        }
+                    }
+                    double maxTarget = 0.0;
+                    for (const auto& kv : targetEngineSums) maxTarget = std::max(maxTarget, kv.second);
+                    double maxAll = 0.0;
+                    for (const auto& kv : allEngineSums) maxAll = std::max(maxAll, kv.second);
+                    gpuPct = std::clamp(haveTargetLuid ? maxTarget : maxAll, 0.0, 100.0);
+                }
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        cpuUsagePct_ = cpuPct;
+        gpuUsagePct_ = gpuPct;
+        telemetryReady_ = true;
+    }
+
+    if (pdhQuery) PdhCloseQuery(pdhQuery);
+#endif
+}
 std::string VoiceEffects::stateJson() const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::string gpus = "[";
@@ -1299,7 +1544,8 @@ std::string VoiceEffects::stateJson() const {
         if (i) gpus += ",";
         gpus += "{\"id\":" + std::to_string(gpuDevices_[i].id) +
             ",\"name\":" + quote(gpuDevices_[i].name) +
-            ",\"vramMb\":" + std::to_string(gpuDevices_[i].vramMb) + "}";
+            ",\"vramMb\":" + std::to_string(gpuDevices_[i].vramMb) +
+            ",\"integrated\":" + (gpuDevices_[i].integrated ? "true" : "false") + "}";
     }
     gpus += "]";
     const auto now = std::chrono::steady_clock::now();
@@ -1308,12 +1554,18 @@ std::string VoiceEffects::stateJson() const {
     const bool recentOverflow = hasOverflow_ &&
         std::chrono::duration_cast<std::chrono::milliseconds>(now - lastOverflowAt_).count() < 3000;
     const bool overloaded = ready_ && settings_.noise && (recentOverflow || (active && rtf_ > 1.15));
-    char latBuf[220];
-    snprintf(latBuf, sizeof(latBuf), ",\"active\":%s,\"overloaded\":%s,\"rtf\":%.2f,\"modelDelayMs\":%.1f,\"processMs\":%.1f,\"pipelineMs\":%.1f",
-             active ? "true" : "false", overloaded ? "true" : "false", rtf_, modelDelayMs_, processMs_, pipelineMs_);
+    const char* runningOn = (!ready_ || (!settings_.noise && !settings_.gate && !settings_.lowCut)) ? "off"
+        : (settings_.noise && activeGpu_ >= 0) ? "gpu" : "cpu";
+    char latBuf[320];
+    snprintf(latBuf, sizeof(latBuf),
+             ",\"active\":%s,\"overloaded\":%s,\"rtf\":%.2f,\"modelDelayMs\":%.1f,\"processMs\":%.1f,\"pipelineMs\":%.1f"
+             ",\"cpuCores\":%u,\"cpuUsagePct\":%.1f,\"gpuUsagePct\":%.1f,\"telemetryReady\":%s",
+             active ? "true" : "false", overloaded ? "true" : "false", rtf_, modelDelayMs_, processMs_, pipelineMs_,
+             cpuCores_, cpuUsagePct_, gpuUsagePct_, telemetryReady_ ? "true" : "false");
     return "{\"settings\":"+quote(settings_.serialize())+",\"ready\":"+(ready_?"true":"false")+
         ",\"recoverable\":"+(recoverable_?"true":"false")+
-        ",\"activeGpu\":"+std::to_string(activeGpu_)+",\"gpuDevices\":"+gpus+std::string(latBuf)+
+        ",\"activeGpu\":"+std::to_string(activeGpu_)+",\"runningOn\":"+quote(runningOn)+
+        ",\"cpuName\":"+quote(cpuName_)+",\"gpuDevices\":"+gpus+std::string(latBuf)+
         ",\"error\":"+quote(error_)+",\"previewError\":"+quote(previewError_)+
         ",\"recording\":"+(recording_?"true":"false")+",\"rendering\":"+((rendering_||renderPending_)?"true":"false")+
         ",\"duration\":"+std::to_string(original_.size()/48000.)+",\"processed\":"+(!processed_.empty()?"true":"false")+

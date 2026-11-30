@@ -17,11 +17,16 @@ target_include_directories(audiobridge_voice PUBLIC src PRIVATE
     "${directml_SOURCE_DIR}/include"
 )
 target_compile_definitions(audiobridge_voice PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN AUDIOBRIDGE_HAS_DIRECTML=1)
-target_link_libraries(audiobridge_voice PUBLIC "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime.lib" dxgi)
+target_link_libraries(audiobridge_voice PUBLIC "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime.lib" dxgi pdh advapi32)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(VOICE_MODEL_DIR "${CMAKE_CURRENT_BINARY_DIR}/voice-models")
 add_custom_target(voice_models
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/voice_models.py" "${VOICE_MODEL_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/models/fastenhancer_zoom_ft_v5.onnx"
+        "${CMAKE_CURRENT_SOURCE_DIR}/models/fastenhancer_zoom_ft_v5_dml.onnx"
+        "${CMAKE_CURRENT_SOURCE_DIR}/models/garble_v6_distilled_streaming.onnx"
+        "${VOICE_MODEL_DIR}"
     VERBATIM
 )
 function(copy_voice_runtime target)

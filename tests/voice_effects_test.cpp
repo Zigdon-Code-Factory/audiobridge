@@ -67,6 +67,7 @@ int main(int argc,char** argv) {
 
     // The dry/wet blend must line up after compensating each model's delay.
     std::vector<int> modelsToTest = {VoiceSettings::ModelDeepFilterNet3, VoiceSettings::ModelFastEnhancerL, VoiceSettings::ModelDpdfNet8};
+    modelsToTest.push_back(VoiceSettings::ModelFastEnhancerV5);
     if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx"))
         modelsToTest.push_back(VoiceSettings::ModelInworldGpu);
     for (int model : modelsToTest) {
@@ -113,6 +114,28 @@ int main(int argc,char** argv) {
         assert(!modelStreamed.empty());
         for (float v : modelStreamed) assert(std::isfinite(v));
     }
+    // Switch the same live DSP between CPU and each DirectML adapter, checking
+    // that waveform/state ordering and delay compensation agree across exports.
+    for (const auto& entry : {std::pair{VoiceSettings::ModelFastEnhancerV5, VoiceSettings::ModelFastEnhancerV5Gpu},
+                              std::pair{VoiceSettings::ModelGarbleV6, VoiceSettings::ModelGarbleV6Gpu}}) {
+        VoiceSettings cpu = bypass; cpu.noise = true; cpu.model = entry.first;
+        const auto reference = dsp.render(voiceClip, cpu);
+        assert(dsp.activeGpuDevice() == -1 && reference.size() == voiceClip.size() && rms(reference) > .001f);
+        for (const auto& device : VoiceDsp::enumerateGpuDevices()) {
+            VoiceSettings gpu = cpu; gpu.model = entry.second; gpu.gpuDevice = device.id;
+            auto restored = dsp.render(voiceClip, gpu);
+            assert(dsp.activeGpuDevice() == device.id && restored.size() == reference.size());
+            // v5 uses a different STFT implementation on GPU. Compare the
+            // whole clip so a transient at a silence boundary cannot dominate.
+            std::vector<float> difference(restored.size());
+            for (size_t i = 0; i < restored.size(); ++i)
+                difference[i] = restored[i] - reference[i];
+            const float tolerance = entry.first == VoiceSettings::ModelFastEnhancerV5 ? .01f : .0001f;
+            assert(rms(difference) < tolerance * rms(reference));
+            assert(VoiceSettings::parse(gpu.serialize()) == gpu);
+        }
+        assert(dsp.render(voiceClip, cpu) == reference && dsp.activeGpuDevice() == -1);
+    }
     VoiceSettings full=bypass; full.noise=true;
     VoiceSettings blend=full; blend.strength=20;
     auto mixed=dsp.render(x,blend);
@@ -137,7 +160,9 @@ int main(int argc,char** argv) {
     assert(VoiceSettings::parse("1 6 1 50 300 0 0 1").model == VoiceSettings::ModelFastEnhancerL);
     assert(VoiceSettings::parse("1 6 1 50 300 0 3 2").model == VoiceSettings::ModelDpdfNet8);
     assert(VoiceSettings::parse("1 6 1 50 300 0 3 3").model == VoiceSettings::ModelInworldGpu);
-    assert(VoiceSettings::parse("1 6 1 50 300 0 3 99").model == VoiceSettings::ModelInworldGpu);
+    assert(VoiceSettings::parse("1 6 1 50 300 0 3 4").model == VoiceSettings::ModelFastEnhancerV5);
+    assert(VoiceSettings::parse("1 6 1 50 300 0 3 4").serialize() == "1 6 1 50 300 0 3 4");
+    assert(VoiceSettings::parse("1 6 1 50 300 0 3 99").model == VoiceSettings::ModelCount - 1);
     assert(VoiceSettings::parse("1 6 1 50 300 0 0 1").serialize() == "1 6 1 50 300 0 0 1");
     assert(VoiceSettings::parse("1 6 1 50 300 0 4 2").serialize() == "1 6 1 50 300 0 4 2");
     assert(VoiceSettings::parse("1 6 1 50 300 0 0 0").serialize() == "1 6 1 50 300 0");
@@ -183,6 +208,46 @@ int main(int argc,char** argv) {
         waitFor([&]{return effects.stateJson().find("\"processed\":true")!=std::string::npos;});
         effects.record(true); effects.push(x.data(),512); effects.reset();
         assert(effects.stateJson().find("\"recording\":false")!=std::string::npos);
+        // Verify live CPU/GPU telemetry and CPU vs GPU active-device reporting.
+        waitFor([&]{return effects.stateJson().find("\"telemetryReady\":true")!=std::string::npos;});
+        VoiceSettings feCpu = bypass; feCpu.noise = true; feCpu.model = VoiceSettings::ModelFastEnhancerL;
+        effects.setSettings(feCpu);
+        for (int i = 0; i < 40; ++i) { effects.push(x.data(), 480); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+        auto cpuState = effects.stateJson();
+        std::cout << "Telemetry (FastEnhancer-L CPU): " << cpuState << "\n";
+        assert(cpuState.find("\"cpuName\":\"") != std::string::npos);
+        assert(cpuState.find("\"runningOn\":\"cpu\"") != std::string::npos);
+        assert(cpuState.find("\"activeGpu\":-1") != std::string::npos);
+        assert(cpuState.find("\"cpuUsagePct\":") != std::string::npos);
+        assert(cpuState.find("\"gpuUsagePct\":") != std::string::npos);
+        if (!VoiceDsp::enumerateGpuDevices().empty()) {
+            for (int model : {VoiceSettings::ModelGarbleV6Gpu, VoiceSettings::ModelFastEnhancerV5Gpu}) {
+                auto config = feCpu;
+                config.model = model;
+                config.gpuDevice = VoiceDsp::enumerateGpuDevices().front().id;
+                effects.setSettings(config);
+                waitFor([&]{return effects.stateJson().find("\"runningOn\":\"gpu\"") != std::string::npos;});
+                effects.push(voiceClip.data(), 2400);
+                config.model = VoiceSettings::ModelFastEnhancerV5;
+                effects.setSettings(config);
+                waitFor([&]{return effects.stateJson().find("\"runningOn\":\"cpu\"") != std::string::npos;});
+                assert(effects.stateJson().find("\"activeGpu\":-1") != std::string::npos);
+            }
+        }
+        if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx")) {
+            VoiceSettings gpuCfg = bypass; gpuCfg.noise = true; gpuCfg.model = VoiceSettings::ModelInworldGpu; gpuCfg.gpuDevice = -1;
+            effects.setSettings(gpuCfg);
+            waitFor([&]{return effects.stateJson().find("\"runningOn\":\"gpu\"") != std::string::npos;});
+            for (int i = 0; i < 150; ++i) { effects.push(voiceClip.data() + ((i * 480) % 40000), 480); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+            auto gpuState = effects.stateJson();
+            std::cout << "Telemetry (Inworld GPU): " << gpuState << "\n";
+            assert(gpuState.find("\"activeGpu\":-1") == std::string::npos);
+            assert(gpuState.find("\"runningOn\":\"gpu\"") != std::string::npos);
+            // Switching back to a CPU model must release the GPU and report activeGpu = -1.
+            effects.setSettings(feCpu);
+            waitFor([&]{return effects.stateJson().find("\"activeGpu\":-1") != std::string::npos;});
+            assert(effects.stateJson().find("\"runningOn\":\"cpu\"") != std::string::npos);
+        }
         effects.stop();
         assert(received>0);
     }

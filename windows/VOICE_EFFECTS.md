@@ -51,9 +51,11 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
 
 ## Controls
 
-- **Noise removal** offers four native 48 kHz streaming models:
+- **Noise removal** offers six native 48 kHz streaming models:
   - **DeepFilterNet3** (default, CPU, 12.3 MB): 32 ms model delay, balanced quality and light CPU load (0% GPU).
-  - **FastEnhancer-L** (CPU, 4.4 MB): 17 ms model delay, lowest-latency streaming enhancement (0% GPU).
+  - **FastEnhancer-L** (CPU, 4.4 MB): stock 48 kHz streaming enhancement with 17 ms model delay (0% GPU).
+  - **FastEnhancer-L v5 (Fine-tune)** uses the stock architecture fine-tuned for noisy calls. It has a 17 ms model delay. Choose CPU (4.8 MB) or a DirectML GPU (12.4 MB).
+  - **GarbleRestoreNet v6 (Distilled)** uses a 10 ms model delay and an independent streaming network trained with FastEnhancer-L v5 as its teacher. The same 10.9 MB export runs on CPU and DirectML.
   - **DPDFNet8 HR** (CPU, 14.2 MB): 50 ms model delay, heavier 8-block dual-path RNN model for tougher noise and reverb (0% GPU).
   - **Inworld Realtime** (Discrete GPU · DirectML FP16, 129.4 MB): 53 ms model delay, 58M-parameter FP16 streaming voice isolator running on your high-performance DirectML GPU (AMD/NVIDIA/Intel) with zero-copy GPU state buffers.
   Expand **Model & rendering device** to switch models, inspect the comparison table, or pick a specific DirectML GPU (`Auto` prefers the highest-VRAM discrete GPU; integrated GPUs under 4 GB VRAM are flagged as slow, and live inference overload raises an inline warning). The status line also reports live **Mic → post-processed** latency (`Local mic` or `Phone mic` + model lookahead + DSP wall time).

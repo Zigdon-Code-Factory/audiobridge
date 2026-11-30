@@ -1,7 +1,7 @@
 param(
-    [string]$Version = '0.2.6',
-    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/inworld-gpu'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.6'),
+    [string]$Version = '0.2.7',
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.7'),
     [string]$VisualStudioDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +19,8 @@ New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $runtimeFiles = @('audiobridge.exe', 'audiobridge-updater.exe', 'onnxruntime.dll',
     'onnxruntime_providers_shared.dll', 'DirectML.dll',
     'voice-models/deepfilternet3_streaming.onnx', 'voice-models/fastenhancer_l.onnx',
+    'voice-models/fastenhancer_zoom_ft_v5.onnx', 'voice-models/fastenhancer_zoom_ft_v5_dml.onnx',
+    'voice-models/garble_v6_distilled_streaming.onnx',
     'voice-models/dpdfnet8_48khz_hr.onnx', 'voice-models/silero_vad.onnx')
 if (Test-Path -LiteralPath (Join-Path $build 'voice-models/inworld_realtime_fp16.onnx')) {
     $runtimeFiles += 'voice-models/inworld_realtime_fp16.onnx'

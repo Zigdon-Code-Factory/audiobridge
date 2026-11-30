@@ -742,7 +742,7 @@ std::string(R"html(<nav class="workspace-tabs" id="workspaceTabs" role="tablist"
 </div>
 <div class="drawer-stack">
 )html") +
-std::string(R"html(<details class="voice-drawer" id="voiceModelDrawer"><summary><span>Model &amp; rendering device</span><span class="drawer-summary-val" id="voiceModelSummary">DeepFilterNet3 · CPU · 12 MB</span></summary><div class="details-content"><div class="noise-subgrid"><div><label for="voiceModel"><span>Model</span><span class="mono-cell" id="voiceSizeHint">12.3 MB</span></label><select id="voiceModel"><optgroup label="CPU · 0% GPU usage"><option value="0" selected>DeepFilterNet3 (12 MB · 32 ms)</option><option value="1">FastEnhancer-L (4.4 MB · 17 ms)</option><option value="2">DPDFNet8 HR (14 MB · 50 ms)</option></optgroup><optgroup label="Discrete GPU · DirectML FP16"><option value="3">Inworld Realtime (129 MB · 53 ms)</option></optgroup></select></div><div><label for="voiceGpu"><span>Rendering device</span><span id="voiceGpuHint">CPU only</span></label><select id="voiceGpu"><option value="-1" selected>Auto (fastest GPU)</option></select></div></div><div class="model-table-wrap"><table class="model-table" aria-label="Compare noise removal models"><thead><tr><th>Model</th><th>Runs on</th><th class="num">Size</th><th class="num">Delay</th><th>Best for</th></tr></thead><tbody id="voiceCompareBody"><tr data-model="0" data-selected="true"><td class="nowrap"><button type="button" class="model-pick" data-model="0">DeepFilterNet3</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">12.3 MB</td><td class="mono-cell num">32 ms</td><td>Balanced everyday cleanup (~3% of 1 CPU core, 0% GPU).</td></tr><tr data-model="1"><td class="nowrap"><button type="button" class="model-pick" data-model="1">FastEnhancer-L</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">4.4 MB</td><td class="mono-cell num">17 ms</td><td>Lowest latency &amp; smallest model (0% GPU).</td></tr><tr data-model="2"><td class="nowrap"><button type="button" class="model-pick" data-model="2">DPDFNet8 HR</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">14.2 MB</td><td class="mono-cell num">50 ms</td><td>Strongest CPU suppression (-92 dB floor). Best while gaming (0% GPU).</td></tr><tr data-model="3"><td class="nowrap"><button type="button" class="model-pick" data-model="3">Inworld Realtime</button></td><td class="nowrap"><span class="model-tag gpu">Discrete GPU</span></td><td class="mono-cell num">129.4 MB</td><td class="mono-cell num">53 ms</td><td>58.2M-param studio voice isolator. Needs dedicated GPU (4 GB+ VRAM).</td></tr></tbody></table></div></div></details>
+std::string(R"html(<details class="voice-drawer" id="voiceModelDrawer"><summary><span>Model &amp; rendering device</span><span class="drawer-summary-val" id="voiceModelSummary">DeepFilterNet3 · CPU · 12 MB</span></summary><div class="details-content"><div class="noise-subgrid"><div><label for="voiceModel"><span>Model</span><span class="mono-cell" id="voiceSizeHint">12.3 MB</span></label><select id="voiceModel"><optgroup label="CPU · 0% GPU usage"><option value="0" selected>DeepFilterNet3 (12 MB · 32 ms)</option><option value="1">FastEnhancer-L (4.4 MB · 17 ms)</option><option value="2">DPDFNet8 HR (14 MB · 50 ms)</option></optgroup><optgroup label="CPU or GPU · DirectML"><option value="4">FastEnhancer-L v5 (Fine-tune · 17 ms)</option><option value="5">GarbleRestoreNet v6 (Distilled · 10 ms)</option></optgroup><optgroup label="Discrete GPU · DirectML FP16"><option value="3">Inworld Realtime (129 MB · 53 ms)</option></optgroup></select></div><div><label for="voiceGpu"><span>Rendering device</span><span id="voiceGpuHint">CPU only</span></label><select id="voiceGpu"><option value="-1" selected>Auto (fastest GPU)</option></select></div></div><div class="model-table-wrap"><table class="model-table" aria-label="Compare noise removal models"><thead><tr><th>Model</th><th>Runs on</th><th class="num">Size</th><th class="num">Delay</th><th>Best for</th></tr></thead><tbody id="voiceCompareBody"><tr data-model="0" data-selected="true"><td class="nowrap"><button type="button" class="model-pick" data-model="0">DeepFilterNet3</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">12.3 MB</td><td class="mono-cell num">32 ms</td><td>Balanced everyday CPU cleanup (0% GPU).</td></tr><tr data-model="1"><td class="nowrap"><button type="button" class="model-pick" data-model="1">FastEnhancer-L</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">4.4 MB</td><td class="mono-cell num">17 ms</td><td>Stock 48 kHz speech enhancement.</td></tr><tr data-model="4"><td><button type="button" class="model-pick" data-model="4">FastEnhancer-L v5 (Fine-tune)</button></td><td>CPU or GPU</td><td class="mono-cell num">4.8 / 12.4 MB</td><td class="mono-cell num">17 ms</td><td>Speech cleanup for noisy calls.</td></tr><tr data-model="5"><td><button type="button" class="model-pick" data-model="5">GarbleRestoreNet v6 (Distilled)</button></td><td>CPU or GPU</td><td class="mono-cell num">10.9 MB</td><td class="mono-cell num">10 ms</td><td>Call restoration with a shorter model delay.</td></tr><tr data-model="2"><td class="nowrap"><button type="button" class="model-pick" data-model="2">DPDFNet8 HR</button></td><td class="nowrap"><span class="model-tag cpu">CPU</span></td><td class="mono-cell num">14.2 MB</td><td class="mono-cell num">50 ms</td><td>Strongest CPU suppression (-92 dB floor). Best while gaming (0% GPU).</td></tr><tr data-model="3"><td class="nowrap"><button type="button" class="model-pick" data-model="3">Inworld Realtime</button></td><td class="nowrap"><span class="model-tag gpu">Discrete GPU</span></td><td class="mono-cell num">129.4 MB</td><td class="mono-cell num">53 ms</td><td>58.2M-param studio voice isolator. Needs dedicated GPU (4 GB+ VRAM).</td></tr></tbody></table></div></div></details>
 <details class="tuning" id="voiceTuningDrawer"><summary><span>Fine-tune audio &amp; gate</span><span class="drawer-summary-val" id="voiceTuningSummary">Gate 50% / 0.3 s</span></summary><div class="details-content"><div class="tuning-top-row"><div class="tuning-makeup"><label for="voiceMakeup">Level after cleanup</label><select id="voiceMakeup"><option value="0">0 dB</option><option value="1">+1 dB</option><option value="2">+2 dB</option><option value="3">+3 dB</option><option value="4">+4 dB</option><option value="5">+5 dB</option><option value="6">+6 dB</option><option value="7">+7 dB</option><option value="8">+8 dB</option><option value="9">+9 dB</option><option value="10">+10 dB</option><option value="11">+11 dB</option><option value="12">+12 dB</option></select></div><div><span class="tuning-lowcut-label">High-pass filter</span><label class="lowcut-row"><input id="voiceLowCut" type="checkbox">Reduce low rumble <span class="dim">· 80 Hz</span></label></div></div><div class="tuning-grid"><div><div class="control-heading"><label for="voiceThreshold">Speech threshold</label><span class="control-value" id="voiceThresholdValue">50%</span></div><input id="voiceThreshold" type="range" min="10" max="90" value="50"><p class="control-note">Higher requires clearer speech.</p></div><div><div class="control-heading"><label for="voiceHold">Gate hold</label><span class="control-value" id="voiceHoldValue">0.3 s</span></div><input id="voiceHold" type="range" min="100" max="1500" step="100" value="300"><p class="control-note">Wait before quieting the mic.</p></div></div></div></details>
 </div>
 <p class="processor-status" id="voiceStatus" role="status">Loading voice models…</p>
@@ -755,9 +755,9 @@ std::string(R"html(<details class="voice-drawer" id="voiceModelDrawer"><summary>
 </details>
 </div></fieldset>
 <details class="diagnostics"><summary><span>Connection diagnostics</span><span class="summary-info">Activity &amp; transport</span></summary><div class="details-content"><div class="stats-row" id="statsRow1">No stream activity yet.</div><div class="stats-row" id="statsRow2"></div><div class="log-container" id="logContainer" tabindex="0" role="region" aria-label="Connection activity log"><div>Waiting for events…</div></div></div></details>
-<dialog id="appUpdatesDialog" aria-labelledby="appUpdatesTitle"><h2 id="appUpdatesTitle">App updates</h2><p id="installedVersion">Installed: 0.2.6</p><p id="updateMessage" role="status" tabindex="-1">Check the official GitHub release for a newer version.</p><progress id="updateProgress" max="1" value="0" aria-label="Update download progress" hidden></progress><p>Your pairings and settings are kept. This updates Windows only; your phone has its own update button.</p><div class="btn-row"><button class="btn" id="closeAppUpdates">Close</button><button class="btn primary" id="checkAppUpdates">Check for updates</button><button class="btn primary" id="installAppUpdate" hidden>Update now</button></div></dialog>
+<dialog id="appUpdatesDialog" aria-labelledby="appUpdatesTitle"><h2 id="appUpdatesTitle">App updates</h2><p id="installedVersion">Installed: 0.2.7</p><p id="updateMessage" role="status" tabindex="-1">Check the official GitHub release for a newer version.</p><progress id="updateProgress" max="1" value="0" aria-label="Update download progress" hidden></progress><p>Your pairings and settings are kept. This updates Windows only; your phone has its own update button.</p><div class="btn-row"><button class="btn" id="closeAppUpdates">Close</button><button class="btn primary" id="checkAppUpdates">Check for updates</button><button class="btn primary" id="installAppUpdate" hidden>Update now</button></div></dialog>
 <dialog id="confirmAppUpdateDialog" aria-labelledby="confirmAppUpdateTitle"><h2 id="confirmAppUpdateTitle">Install AudioBridge update?</h2><p>The complete Windows release is downloaded from the official GitHub repository and verified before installation. Audio will stop and AudioBridge will restart. Your pairings, preferences and installed drivers are not removed.</p><div class="btn-row"><button class="btn" id="cancelAppUpdate" autofocus>Not now</button><button class="btn primary" id="confirmAppUpdate">Download and restart</button></div></dialog>
-<footer class="footer"><div class="footer-left"><span>AudioBridge / Windows 0.2.6</span><span aria-hidden="true">·</span><button class="btn" id="openAppUpdates">App updates</button></div><span>Processed on your PC. Recordings stay in memory.</span></footer>
+<footer class="footer"><div class="footer-left"><span>AudioBridge / Windows 0.2.7</span><span aria-hidden="true">·</span><button class="btn" id="openAppUpdates">App updates</button></div><span>Processed on your PC. Recordings stay in memory.</span></footer>
 </main>
 <aside class="recording-strip" id="recordingStrip" aria-label="Recording controls" hidden><div><strong id="recordingStripTitle">Recording phone microphone</strong><p id="recordingStripStatus">Recording stops at 10 seconds.</p></div><button class="btn danger" id="persistentStop">Stop recording</button></aside>
 <dialog id="micSetupDialog" aria-labelledby="micSetupTitle"><h2 id="micSetupTitle">Set up your phone as a PC microphone</h2><p>For calling apps, install a virtual microphone on this PC. Playing to ordinary speakers is still possible without one.</p><ol><li>Get <strong>VB-CABLE</strong> from VB-Audio’s official download page. Follow its Windows installation instructions and restart if prompted.</li><li>Relaunch AudioBridge, then choose <strong>CABLE Input</strong> under Microphone destination.</li><li>Choose <strong>CABLE Output</strong> as the microphone in your calling app. Enable your phone mic and check its level.</li></ol><p>Already have the AudioBridge microphone driver and service installed? Choose <strong>AudioBridge Microphone</strong> in both apps instead. An unavailable entry is not ready for use.</p><p class="local-feedback" id="setupOpenError" role="status" hidden></p><div class="btn-row"><button class="btn primary" id="openCableDownload">Open official VB-CABLE page</button><button class="btn" id="closeMicSetup" autofocus>Done</button></div></dialog>
@@ -1395,42 +1395,67 @@ var voiceRequest = 0, voiceRenderTimer, voiceRecordBusy = false;
 var voiceAvailable = false, voiceRecoverable = false, voiceSettingsPending = false, voiceEditing = false;
 var confirmedVoiceSettings = '', pendingVoiceSettings = '', settingsRequest = 0;
 var sampleState = 'empty', lastVoiceState = null, voiceGpuPref = -1, voiceKnownGpus = [], voiceDrawerAutoOpened = false;
+var voiceUseGpu = false;
 var VOICE_MODELS = [
-    { name: 'DeepFilterNet3', shortSize: '12 MB', size: '12.3 MB', sizeFull: '12.3 MB · lightweight RNN', delay: 32.0, kind: 'cpu', desc: 'Balanced everyday denoiser (~3% of 1 CPU core). 0% GPU usage.' },
-    { name: 'FastEnhancer-L', shortSize: '4.4 MB', size: '4.4 MB', sizeFull: '4.4 MB · ultra-compact', delay: 17.2, kind: 'cpu', desc: 'Lowest-latency 48 kHz neural cleanup (17 ms). 0% GPU usage.' },
+    { name: 'DeepFilterNet3', shortSize: '12 MB', size: '12.3 MB', sizeFull: '12.3 MB · lightweight RNN', delay: 32.0, kind: 'cpu', desc: 'Balanced everyday CPU denoiser. 0% GPU usage.' },
+    { name: 'FastEnhancer-L', shortSize: '4.4 MB', size: '4.4 MB', sizeFull: '4.4 MB · stock ultra-compact', delay: 17.2, kind: 'cpu', desc: 'Stock 48 kHz neural cleanup on CPU.' },
     { name: 'DPDFNet8 HR', shortSize: '14 MB', size: '14.2 MB', sizeFull: '14.2 MB · dual-path HR', delay: 50.0, kind: 'cpu', desc: 'Strongest CPU suppression (-92 dB floor). Best while gaming (0% GPU).' },
-    { name: 'Inworld Realtime', shortSize: '129 MB', size: '129.4 MB', sizeFull: '129.4 MB · 58.2M params', delay: 52.7, kind: 'gpu', desc: 'Studio Transformer+Mamba isolator; requires a discrete GPU (4 GB+ VRAM).' }
+    { name: 'Inworld Realtime', shortSize: '129 MB', size: '129.4 MB', sizeFull: '129.4 MB · 58.2M params', delay: 52.7, kind: 'gpu', desc: 'Studio Transformer+Mamba isolator; requires a discrete GPU (4 GB+ VRAM).' },
+    { name: 'FastEnhancer-L v5 (Fine-tune)', shortSize: '4.8 MB', size: '4.8 MB', gpuSize: '12.4 MB', sizeFull: '4.8 MB · 48 kHz call fine-tune', delay: 17.2, kind: 'hybrid', gpuId: 6, desc: 'FastEnhancer-L fine-tuned for noisy calls and room reflections.' },
+    { name: 'GarbleRestoreNet v6 (Distilled)', shortSize: '10.9 MB', size: '10.9 MB', sizeFull: '10.9 MB · 918k parameters', delay: 10.0, kind: 'hybrid', gpuId: 7, desc: '48 kHz call restoration trained with the FastEnhancer-L v5 teacher.' }
 ];
+function shortCpuName(name) {
+    if (!name) return '';
+    return name.replace(/\(R\)|\(TM\)/gi, '')
+        .replace(/\b\d+-Core Processor\b/i, '')
+        .replace(/\bProcessor\b/i, '')
+        .replace(/\bCPU\s*@.*$/i, '')
+        .replace(/^AMD\s+/i, '')
+        .replace(/^Intel\s+/i, '')
+        .replace(/\s+/g, ' ').trim() || name.trim();
+}
+function formatUsagePct(val) {
+    if (typeof val !== 'number' || !isFinite(val)) return '0.0%';
+    return Math.max(0, Math.min(100, val)).toFixed(1) + '%';
+}
 function formatGpuLabel(dev) {
     var vram = dev.vramMb >= 1024 ? (dev.vramMb / 1024).toFixed(dev.vramMb >= 10240 ? 0 : 1) + ' GB' : dev.vramMb + ' MB';
-    var slow = dev.vramMb > 0 && dev.vramMb < 4096 ? ' · iGPU / slow' : '';
-    return 'GPU ' + dev.id + ' · ' + dev.name + (dev.vramMb ? ' (' + vram + slow + ')' : '');
+    var isIntegrated = !!dev.integrated || (dev.vramMb > 0 && dev.vramMb < 4096);
+    var tier = isIntegrated ? ' · Integrated GPU / slow' : (dev.vramMb ? ' · Discrete GPU' : '');
+    return 'GPU ' + dev.id + ' · ' + dev.name + (dev.vramMb ? ' (' + vram + tier + ')' : '');
 }
 function shortGpuName(name) {
     if (!name) return '';
     return name.replace(/^AMD Radeon\s*/i, '').replace(/^NVIDIA GeForce\s*/i, '').replace(/^Intel\(R\)\s*/i, '').trim() || name;
 }
+function voiceRunsOnGpu(info) {
+    return info.kind === 'gpu' || (info.kind === 'hybrid' && voiceUseGpu);
+}
 function syncVoiceGpuSelect(modelVal) {
     var sel = document.getElementById('voiceGpu');
-    if (!sel || !document.createElement) return;
-    var isGpuModel = modelVal === 3;
-    var sig = (isGpuModel ? 'gpu:' : 'cpu:') + JSON.stringify(voiceKnownGpus);
+    if (!sel) return;
+    var info = VOICE_MODELS[modelVal] || VOICE_MODELS[0];
+    var cpuShort = shortCpuName(lastVoiceState && lastVoiceState.cpuName);
+    var selected = String(voiceRunsOnGpu(info) ? voiceGpuPref : -2);
+    if (voiceRunsOnGpu(info) && voiceGpuPref >= 0 && !voiceKnownGpus.some(function(d) { return d.id === voiceGpuPref; }))
+        selected = '-1';
+    var sig = info.kind + ':' + cpuShort + ':' + JSON.stringify(voiceKnownGpus);
     if (sel.dataset && sel.dataset.modeSig === sig) {
-        if (isGpuModel) sel.value = String(voiceGpuPref);
+        sel.value = selected;
         return;
     }
     sel.innerHTML = '';
-    if (!isGpuModel) {
+    if (info.kind !== 'gpu') {
         var cpuOpt = document.createElement('option');
-        cpuOpt.value = String(voiceGpuPref);
-        cpuOpt.textContent = 'CPU (0% GPU usage)';
+        cpuOpt.value = '-2';
+        cpuOpt.textContent = cpuShort ? 'CPU · ' + cpuShort : 'CPU';
         sel.appendChild(cpuOpt);
-        sel.value = String(voiceGpuPref);
-    } else {
+    }
+    if (info.kind !== 'cpu') {
         var autoOpt = document.createElement('option');
         autoOpt.value = '-1';
         var best = voiceKnownGpus.slice().sort(function(a, b) { return (b.vramMb || 0) - (a.vramMb || 0); })[0];
-        autoOpt.textContent = best ? ('Auto · ' + shortGpuName(best.name)) : 'Auto (fastest GPU)';
+        autoOpt.textContent = best ? ('Auto GPU · ' + shortGpuName(best.name)) : 'Auto (fastest GPU)';
         sel.appendChild(autoOpt);
         for (var i = 0; i < voiceKnownGpus.length; i++) {
             var opt = document.createElement('option');
@@ -1438,9 +1463,8 @@ function syncVoiceGpuSelect(modelVal) {
             opt.textContent = formatGpuLabel(voiceKnownGpus[i]);
             sel.appendChild(opt);
         }
-        sel.value = String(voiceGpuPref);
-        if (sel.value !== String(voiceGpuPref)) sel.value = '-1';
     }
+    sel.value = selected;
     if (sel.dataset) sel.dataset.modeSig = sig;
 }
 function updateVoiceGpuList(devices) {
@@ -1453,14 +1477,13 @@ function applyVoiceSettings(text) {
     document.getElementById('voiceNoise').checked = !!fields[0];
     document.getElementById('voiceStrength').value = fields[1];
     document.getElementById('voiceMakeup').value = fields[6] || 0;
-    var modelVal = fields[7] || 0;
+    var savedModel = fields[7] || 0;
+    var hybridIndex = VOICE_MODELS.findIndex(function(m) { return m.gpuId === savedModel; });
+    voiceUseGpu = hybridIndex >= 0;
+    var modelVal = voiceUseGpu ? hybridIndex : savedModel;
     document.getElementById('voiceModel').value = String(modelVal);
     voiceGpuPref = fields.length > 8 && !isNaN(fields[8]) ? fields[8] : -1;
-    var gpuSel = document.getElementById('voiceGpu');
-    if (gpuSel) {
-        syncVoiceGpuSelect(modelVal);
-        gpuSel.value = String(voiceGpuPref);
-    }
+    syncVoiceGpuSelect(modelVal);
     document.getElementById('voiceGate').checked = !!fields[2];
     document.getElementById('voiceThreshold').value = fields[3];
     document.getElementById('voiceHold').value = fields[4];
@@ -1479,12 +1502,14 @@ function voiceLabels() {
     var noiseOn = document.getElementById('voiceNoise').checked;
     var modelVal = Number(document.getElementById('voiceModel').value) || 0;
     var info = VOICE_MODELS[modelVal] || VOICE_MODELS[0];
+    var onGpu = voiceRunsOnGpu(info);
+    var gpuSize = onGpu && info.gpuSize;
     document.getElementById('voiceModel').disabled = !canSelectBackend || !noiseOn;
     var gpuSel = document.getElementById('voiceGpu');
     if (gpuSel) {
         syncVoiceGpuSelect(modelVal);
-        gpuSel.disabled = !canSelectBackend || !noiseOn || modelVal !== 3;
-        gpuSel.title = modelVal === 3 ? (gpuSel.selectedOptions && gpuSel.selectedOptions.length ? gpuSel.selectedOptions[0].textContent : 'GPU rendering device') : 'CPU model (0% GPU usage). Select Inworld Realtime to pick a GPU.';
+        gpuSel.disabled = !canSelectBackend || !noiseOn || info.kind === 'cpu';
+        gpuSel.title = gpuSel.selectedOptions && gpuSel.selectedOptions.length ? gpuSel.selectedOptions[0].textContent : 'Rendering device';
     }
     var noiseDisabled = !voiceAvailable || !noiseOn;
     document.getElementById('voiceStrength').disabled = noiseDisabled;
@@ -1492,16 +1517,17 @@ function voiceLabels() {
     threshold.disabled = !voiceAvailable || !document.getElementById('voiceGate').checked;
     hold.disabled = threshold.disabled;
     ['voiceNoise','voiceModel','voiceGpu','voiceStrength','voiceMakeup','voiceGate','voiceThreshold','voiceHold','voiceLowCut'].forEach(function(id) { document.getElementById(id).setAttribute('aria-disabled', String(voiceSettingsPending)); });
-    setText('voiceSizeHint', info.size);
-    setText('voiceGpuHint', info.kind === 'gpu' ? 'DirectML' : 'CPU only');
-    setText('voiceSpecDevice', info.kind === 'gpu' ? 'GPU · DirectML FP16' : 'CPU · 0% GPU');
-    setText('voiceSpecSize', info.sizeFull);
+    setText('voiceSizeHint', gpuSize || info.size);
+    setText('voiceGpuHint', onGpu ? 'DirectML' : (info.kind === 'cpu' ? 'CPU only' : 'CPU'));
+    setText('voiceSpecDevice', onGpu ? (info.kind === 'hybrid' ? 'GPU · DirectML FP32' : 'GPU · DirectML FP16') : 'CPU · 0% GPU');
+    setText('voiceSpecSize', gpuSize || info.sizeFull);
     setText('voiceSpecDelay', info.delay.toFixed(1) + ' ms delay');
     setText('voiceSpecDesc', info.desc);
     var activeGpuId = (lastVoiceState && lastVoiceState.activeGpu >= 0) ? lastVoiceState.activeGpu : (voiceGpuPref >= 0 ? voiceGpuPref : 0);
-    var gpuSummary = info.kind === 'gpu' ? ('GPU ' + activeGpuId) : 'CPU';
+    var cpuShort = shortCpuName(lastVoiceState && lastVoiceState.cpuName);
+    var gpuSummary = onGpu ? ('GPU ' + activeGpuId) : (cpuShort ? (cpuShort + ' (CPU)') : 'CPU');
 )html") +
-std::string(R"html(    setText('voiceModelSummary', info.name + ' · ' + gpuSummary + ' · ' + info.shortSize);
+std::string(R"html(    setText('voiceModelSummary', info.name + ' · ' + gpuSummary + ' · ' + (gpuSize || info.shortSize));
     var makeupVal = Number(document.getElementById('voiceMakeup').value) || 0;
     var tuneParts = [];
     if (makeupVal > 0) tuneParts.push('+' + makeupVal + ' dB');
@@ -1522,24 +1548,32 @@ std::string(R"html(    setText('voiceModelSummary', info.name + ' · ' + gpuSumm
     var badge = document.getElementById('voiceDeviceBadge');
     if (badge) {
         var overloaded = !!(lastVoiceState && lastVoiceState.overloaded);
+        var hasTelemetry = !!(lastVoiceState && lastVoiceState.telemetryReady);
         var activeGpuObj = voiceKnownGpus.find(function(d) { return d.id === (lastVoiceState ? lastVoiceState.activeGpu : -1); });
-        var kind = !noiseOn ? 'off' : (overloaded || (lastVoiceState && lastVoiceState.error) ? 'warn' : info.kind);
+        var kind = !noiseOn ? 'off' : (overloaded || (lastVoiceState && lastVoiceState.error) ? 'warn' : (onGpu ? 'gpu' : 'cpu'));
         badge.setAttribute('data-kind', kind);
+        var cpuStr = hasTelemetry ? formatUsagePct(lastVoiceState.cpuUsagePct) : '';
+        var gpuStr = hasTelemetry ? formatUsagePct(lastVoiceState.gpuUsagePct) : '';
+        var gpuLabel = activeGpuObj ? shortGpuName(activeGpuObj.name) : 'Discrete GPU';
         badge.textContent = !noiseOn ? 'Noise off'
             : (lastVoiceState && lastVoiceState.error) ? 'Device error'
-            : overloaded ? ('GPU ' + activeGpuId + ' overloaded')
-            : info.kind === 'cpu' ? 'CPU · 0% GPU'
-            : (activeGpuObj ? shortGpuName(activeGpuObj.name) : 'Discrete GPU');
+            : overloaded ? (onGpu ? ('GPU ' + activeGpuId + ' overloaded') : 'CPU overloaded')
+            : !onGpu ? (hasTelemetry ? ('CPU ' + cpuStr + ' · GPU ' + gpuStr) : 'CPU · 0% GPU')
+            : (hasTelemetry ? (gpuLabel + ' · ' + gpuStr + ' GPU') : gpuLabel);
+        badge.title = !noiseOn ? 'Noise removal is off'
+            : !onGpu
+                ? ('Running on ' + ((lastVoiceState && lastVoiceState.cpuName) || 'CPU') + ' (CPU, not GPU)' + (hasTelemetry ? (' · Process CPU ' + cpuStr + ' · GPU ' + gpuStr) : ''))
+                : ('Running on ' + (activeGpuObj ? ('GPU ' + activeGpuObj.id + ' · ' + activeGpuObj.name) : 'DirectML GPU') + (hasTelemetry ? (' · Process GPU ' + gpuStr + ' · CPU ' + cpuStr) : ''));
     }
     renderOperationErrors();
 }
 function voiceChanged() {
     if (voiceSettingsPending) { applyVoiceSettings(pendingVoiceSettings); voiceLabels(); return; }
-    var modelNow = Number(document.getElementById('voiceModel').value) || 0;
     var gpuElNow = document.getElementById('voiceGpu');
-    if (modelNow === 3 && gpuElNow && gpuElNow.value !== '') {
+    if (this === gpuElNow && gpuElNow.value !== '') {
         var parsedGpu = Number(gpuElNow.value);
-        if (!isNaN(parsedGpu)) voiceGpuPref = parsedGpu;
+        voiceUseGpu = parsedGpu >= -1;
+        if (voiceUseGpu) voiceGpuPref = parsedGpu;
     }
     voiceEditing = true;
     clearOperationError('settings');
@@ -1554,6 +1588,8 @@ function voiceChanged() {
             document.getElementById('voiceLowCut').checked ? 1 : 0].join(' ');
         var makeup = Number(document.getElementById('voiceMakeup').value);
         var model = Number(document.getElementById('voiceModel').value) || 0;
+        var info = VOICE_MODELS[model];
+        if (info && info.gpuId && voiceUseGpu) model = info.gpuId;
         var gpu = voiceGpuPref;
         if (isNaN(gpu)) gpu = -1;
         if (gpu >= 0) value += ' ' + makeup + ' ' + model + ' ' + gpu;
@@ -1799,17 +1835,25 @@ function updateVoice(s) {
     var activeModel = Number(document.getElementById('voiceModel').value) || 0;
     var activeGpuObj = (voice.gpuDevices || []).find(function(d) { return d.id === voice.activeGpu; });
     var gpuTag = activeGpuObj ? ' · ' + activeGpuObj.name : '';
-    var modelName = activeModel === 1 ? 'FastEnhancer-L'
-        : activeModel === 2 ? 'DPDFNet8 HR'
-        : activeModel === 3 ? 'Inworld Realtime (GPU' + gpuTag + ')'
-        : 'DeepFilterNet3';
-    var modelStatus = activeModel === 1 ? 'FastEnhancer-L adds 17 ms model delay, plus buffering.'
-        : activeModel === 2 ? 'DPDFNet8 HR adds 50 ms model delay, plus buffering.'
-        : activeModel === 3 ? 'Inworld Realtime (GPU' + gpuTag + ') adds 53 ms model delay, plus buffering.'
-        : 'DeepFilterNet3 adds 32 ms model delay, plus buffering.';
+    var cpuShort = shortCpuName(voice.cpuName);
+    var modelInfo = VOICE_MODELS[activeModel] || VOICE_MODELS[0];
+    var onGpu = voiceRunsOnGpu(modelInfo);
+    var usageTag = voice.telemetryReady
+        ? (onGpu
+            ? ('GPU ' + formatUsagePct(voice.gpuUsagePct) + ' · CPU ' + formatUsagePct(voice.cpuUsagePct))
+            : ('CPU ' + formatUsagePct(voice.cpuUsagePct) + ' · GPU ' + formatUsagePct(voice.gpuUsagePct)))
+        : '';
+    var modelName = modelInfo.name + (onGpu ? (' (GPU' + gpuTag + ')') : (cpuShort ? ' (' + cpuShort + ' CPU)' : ''));
+    var deviceName = onGpu ? (activeGpuObj ? ('GPU ' + activeGpuObj.id + ' · ' + activeGpuObj.name) : 'DirectML GPU') : (cpuShort ? cpuShort + ' CPU' : 'CPU');
+    var modelStatus = modelName + ' adds ' + Math.round(modelInfo.delay) + ' ms model delay, plus buffering.'
+        + (usageTag ? (' Running on ' + deviceName + ' · ' + usageTag + '.') : '');
     var micLat = computeMicLatency(s);
-    var liveLatText = micLat ? ('Mic → post-processed: ' + micLat.totalMs.toFixed(1) + ' ms (' + micLat.sourceName + ' ' + micLat.sourceMs.toFixed(1) + ' + ' + (document.getElementById('voiceNoise').checked ? ('model ' + micLat.modelMs.toFixed(1) + ' + ') : '') + 'DSP ' + micLat.dspMs.toFixed(1) + ' ms) · ' + (document.getElementById('voiceNoise').checked ? modelName : 'Noise removal off.')) : '';
-    var overloadText = voice.overloaded ? ((activeGpuObj ? ('GPU ' + activeGpuObj.id + ' (' + activeGpuObj.name + ')') : 'Selected GPU') + ' is too slow for real time (' + (voice.rtf ? voice.rtf.toFixed(1) + 'x — ' : '') + 'dropping audio). Switch Rendering device to a discrete GPU or pick a CPU model like DPDFNet8 HR.') : '';
+    var liveLatText = micLat ? ('Mic → post-processed: ' + micLat.totalMs.toFixed(1) + ' ms (' + micLat.sourceName + ' ' + micLat.sourceMs.toFixed(1) + ' + ' + (document.getElementById('voiceNoise').checked ? ('model ' + micLat.modelMs.toFixed(1) + ' + ') : '') + 'DSP ' + micLat.dspMs.toFixed(1) + ' ms) · ' + (document.getElementById('voiceNoise').checked ? modelName : 'Noise removal off.') + (usageTag ? (' · ' + usageTag) : '')) : '';
+    var overloadText = voice.overloaded
+        ? (onGpu
+            ? ((activeGpuObj ? ('GPU ' + activeGpuObj.id + ' (' + activeGpuObj.name + ')') : 'Selected GPU') + ' is too slow for real time (' + (voice.rtf ? voice.rtf.toFixed(1) + 'x — ' : '') + 'dropping audio). Switch Rendering device to a discrete GPU or pick a CPU model like DPDFNet8 HR.')
+            : ((cpuShort ? (cpuShort + ' CPU') : 'CPU') + ' is too slow for real time (' + (voice.rtf ? voice.rtf.toFixed(1) + 'x — ' : '') + 'dropping audio). Pick a lighter CPU model like FastEnhancer-L or DeepFilterNet3.'))
+        : '';
     setText('voiceStatus', voice.error ? 'Effects unavailable; incoming microphone audio passes through unprocessed. ' + voice.error :
         (voice.ready ? (overloadText || liveLatText || (document.getElementById('voiceNoise').checked ? modelStatus : 'Noise removal off. Gate and rumble controls still apply.')) : 'Loading voice models. Preferences are inactive until ready.'));
     var preview = document.getElementById('voicePreviewStatus');

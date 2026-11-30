@@ -107,6 +107,8 @@ int main(int argumentCount, char** arguments) {
     rejects([&] { sha256File(root / "missing"); });
     const std::vector<std::string> names = {"audiobridge.exe", "audiobridge-updater.exe", "onnxruntime.dll",
         "voice-models/deepfilternet3_streaming.onnx", "voice-models/fastenhancer_l.onnx",
+        "voice-models/fastenhancer_zoom_ft_v5.onnx", "voice-models/fastenhancer_zoom_ft_v5_dml.onnx",
+        "voice-models/garble_v6_distilled_streaming.onnx",
         "voice-models/dpdfnet8_48khz_hr.onnx", "voice-models/silero_vad.onnx", "licenses/onnxruntime/LICENSE"};
     for (const auto& name : names) {
         write(root / "new" / name, "new");
