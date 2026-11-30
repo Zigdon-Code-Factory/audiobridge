@@ -230,7 +230,11 @@ void ServerGui::setupBindings() {
     });
 
     webview_->bind("_setLocalMic", [this](const std::string& args) -> std::string {
-        const std::string error = onLocalMic_ ? onLocalMic_(parseFirstString(args)) : "Unavailable";
+        const std::string error = onLocalMic_ ? onLocalMic_(parseFirstString(args), false) : "Unavailable";
+        return error.empty() ? R"({"applied":true})" : R"({"applied":false,"error":")" + escapeJson(error) + "\"}";
+    });
+    webview_->bind("_selectLocalMic", [this](const std::string& args) -> std::string {
+        const std::string error = onLocalMic_ ? onLocalMic_(parseFirstString(args), true) : "Unavailable";
         return error.empty() ? R"({"applied":true})" : R"({"applied":false,"error":")" + escapeJson(error) + "\"}";
     });
 
@@ -432,12 +436,7 @@ std::string ServerGui::remoteDevicesJson() const {
     auto names = [&](const std::vector<DeviceEntry>& devices) {
         std::string json = "[\"System default\"";
         for (size_t index = 0; index < devices.size() && index < 8; ++index) {
-            std::string name;
-            for (unsigned char character : devices[index].name) {
-                if (name.size() >= 36) break;
-                if (character >= 32 && character < 127) name += static_cast<char>(character);
-            }
-            json += ",\"" + escapeJson(name) + "\"";
+            json += ",\"" + remoteLabel(devices[index].name, 36) + "\"";
         }
         return json + "]";
     };
@@ -449,12 +448,7 @@ std::string ServerGui::remoteDevicesJson() const {
                 if (entry.id == selected) { source = entry.name; break; }
             }
         }
-        std::string name;
-        for (unsigned char character : source) {
-            if (name.size() >= 36) break;
-            if (character >= 32 && character < 127) name += static_cast<char>(character);
-        }
-        return escapeJson(name.empty() ? "Windows default unavailable" : name);
+        return remoteLabel(source.empty() ? "Windows default unavailable" : source, 36);
     };
     return "\"inputs\":" + names(audioDevices_) + ",\"outputs\":" + names(outAudioDevices_) +
         ",\"inputName\":\"" + selectedName(audioDevices_, currentDeviceId_, defaultDeviceName_) + "\"" +
@@ -462,6 +456,18 @@ std::string ServerGui::remoteDevicesJson() const {
         ",\"deviceGeneration\":" + std::to_string(remoteDeviceGeneration_) +
         ",\"input\":" + std::to_string(getCurrentDeviceIndex()) +
         ",\"output\":" + std::to_string(getCurrentOutDeviceIndex());
+}
+
+// Bound escaped JSON by wire bytes so the periodic permission snapshot fits
+// its datagram even with many endpoints. Keep complete UTF-8 code points.
+std::string ServerGui::remoteLabel(const std::string& text, size_t maxBytes) {
+    auto end = std::min(text.size(), maxBytes);
+    for (;;) {
+        while (end && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+        const auto escaped = escapeJson(text.substr(0, end));
+        if (escaped.size() <= maxBytes) return escaped;
+        --end;
+    }
 }
 
 std::string ServerGui::applyRemoteAudio(uint32_t command, int value) {

@@ -68,6 +68,7 @@ int main(int argc,char** argv) {
     // The dry/wet blend must line up after compensating each model's delay.
     std::vector<int> modelsToTest = {VoiceSettings::ModelDeepFilterNet3, VoiceSettings::ModelFastEnhancerL, VoiceSettings::ModelDpdfNet8};
     modelsToTest.push_back(VoiceSettings::ModelFastEnhancerV5);
+    modelsToTest.push_back(VoiceSettings::ModelOpenAlTiny);
     if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx"))
         modelsToTest.push_back(VoiceSettings::ModelInworldGpu);
     for (int model : modelsToTest) {
@@ -117,7 +118,8 @@ int main(int argc,char** argv) {
     // Switch the same live DSP between CPU and each DirectML adapter, checking
     // that waveform/state ordering and delay compensation agree across exports.
     for (const auto& entry : {std::pair{VoiceSettings::ModelFastEnhancerV5, VoiceSettings::ModelFastEnhancerV5Gpu},
-                              std::pair{VoiceSettings::ModelGarbleV6, VoiceSettings::ModelGarbleV6Gpu}}) {
+                              std::pair{VoiceSettings::ModelGarbleV6, VoiceSettings::ModelGarbleV6Gpu},
+                              std::pair{VoiceSettings::ModelOpenAlTiny, VoiceSettings::ModelOpenAlTinyGpu}}) {
         VoiceSettings cpu = bypass; cpu.noise = true; cpu.model = entry.first;
         const auto reference = dsp.render(voiceClip, cpu);
         assert(dsp.activeGpuDevice() == -1 && reference.size() == voiceClip.size() && rms(reference) > .001f);

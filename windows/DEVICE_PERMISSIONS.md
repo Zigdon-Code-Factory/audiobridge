@@ -21,6 +21,10 @@ Readers can listen, adjust their own phone volume/mute/playback, use their own
 microphone/source (subject to existing first-phone ownership), request metadata
 and disconnect. Admin additionally controls PC media playback, capture mode,
 input/output choice, codec, frame duration, jitter target and voice cleanup.
+Under **PC settings → PC microphone passthrough**, an Admin phone can turn the
+selected Windows microphone on or off. The desktop confirms the change and reports
+whether capture is running. If the microphone disconnects, the phone can still
+turn passthrough off. Choose the recording device on Windows.
 Only the desktop has a role-edit API. No remote command edits pairings or roles,
 executes arbitrary code, accepts file paths or forwards generic GUI actions.
 

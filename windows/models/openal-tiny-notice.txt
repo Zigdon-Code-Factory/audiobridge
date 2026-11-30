@@ -1,0 +1,18 @@
+OpenAL Tiny (Preview), AudioBridge 0.2.8
+
+First-pass GarbleRestoreNet Tiny checkpoint, 34,837 trainable parameters.
+48 kHz mono, stateful 480-sample hops. ONNX SHA-256:
+dacb7bf16b989a62103fb41ab7f1cf38d0d0e3a010058b2d3c802243ec2186c0
+
+The training scenes were rendered with OpenAL Soft 1.25.2. The app performs
+inference with ONNX Runtime. Training included speech from EARS by Julius
+Richter et al. (Interspeech 2024, CC BY-NC 4.0) and environmental recordings
+from ESC-50 by Karol J. Piczak (ACM Multimedia 2015, CC BY-NC 3.0 dataset).
+The recordings were excerpted, moved through a simulated room, and mixed.
+https://github.com/facebookresearch/ears_dataset
+https://github.com/karoldvl/ESC-50
+
+Recorded chair sources for the training split, CC0 1.0:
+MWsfx, https://freesound.org/people/MWsfx/sounds/573720/
+arms84, https://freesound.org/people/arms84/sounds/511838/
+benniknop, https://freesound.org/people/benniknop/sounds/317850/

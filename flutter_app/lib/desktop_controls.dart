@@ -21,6 +21,12 @@ class DesktopControlState extends ChangeNotifier {
   Timer? _freshness;
   bool get busy => _pending != null;
   bool get canEdit => supported && admin && !busy;
+  static const localMicCommand = 13;
+  bool get canSetLocalMic =>
+      canEdit &&
+      settings['localMicEnabled'] is bool &&
+      (settings['localMicEnabled'] == true ||
+          settings['localMicAvailable'] == true);
   static const fields = {
     1: 'jitter',
     2: 'frame',
@@ -34,6 +40,7 @@ class DesktopControlState extends ChangeNotifier {
     10: 'threshold',
     11: 'hold',
     12: 'lowCut',
+    localMicCommand: 'localMicEnabled',
   };
 
   void reset({bool notify = true}) {
@@ -118,6 +125,10 @@ class DesktopControlState extends ChangeNotifier {
 
   Future<void> send(int command, int value) async {
     if (!canEdit || (!fields.containsKey(command) && command != 16)) return;
+    if (command == localMicCommand &&
+        (!canSetLocalMic || (value != 0 && value != 1))) {
+      return;
+    }
     _sequence = _sequence % 0x7ffffffe + 1;
     final request = _sequence;
     _pending = request;
@@ -203,6 +214,19 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
     }
     _wasBusy = controls.busy;
     final settings = controls.settings;
+    final micName = settings['localMicName'] as String? ?? '';
+    final micEnabled = settings['localMicEnabled'] == true;
+    final micError = settings['localMicError'] as String? ?? '';
+    final micStatus =
+        !controls.supported
+            ? 'Waiting for the PC to confirm microphone status.'
+            : settings['localMicRunning'] == true
+            ? 'Capturing on the PC.'
+            : micEnabled
+            ? (micError.isEmpty ? 'Waiting for the microphone.' : micError)
+            : settings['localMicAvailable'] == true
+            ? 'Off.'
+            : 'No selected PC microphone is available.';
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final readiness = [
       if (settings.isNotEmpty)
@@ -325,6 +349,23 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
                 ),
               ),
             if (controls.busy && !reduceMotion) const LinearProgressIndicator(),
+            if (settings['localMicEnabled'] is bool)
+              SwitchListTile(
+                key: const ValueKey('desktop-local-mic'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('PC microphone passthrough'),
+                subtitle: Text(
+                  [if (micName.isNotEmpty) micName, micStatus].join(' · '),
+                ),
+                value: micEnabled,
+                onChanged:
+                    controls.canSetLocalMic
+                        ? (on) => controls.send(
+                          DesktopControlState.localMicCommand,
+                          on ? 1 : 0,
+                        )
+                        : null,
+              ),
             ExpansionTile(
               expansionAnimationStyle:
                   reduceMotion ? AnimationStyle.noAnimation : null,

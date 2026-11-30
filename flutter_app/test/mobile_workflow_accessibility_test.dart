@@ -120,10 +120,10 @@ class NativeAudioFixture {
         connected = false;
         return null;
       case 'startRecording':
+        micMuted = (call.arguments as Map)['muted'] == true;
         await startPending?.future;
         if (rejectStart) throw PlatformException(code: 'input_failed');
         recording = true;
-        micMuted = false;
         return true;
       case 'stopRecording':
         await stopPending?.future;
@@ -166,7 +166,7 @@ class NativeAudioFixture {
 Future<void> emitNative(
   WidgetTester tester,
   String method,
-  Object arguments,
+  Object? arguments,
 ) async {
   const codec = StandardMethodCodec();
   await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1045,7 +1045,7 @@ void main() {
     await withConnectedApp(tester, (native) async {
       final mic = find.byKey(const ValueKey('phoneMicrophone'));
       native.micMuted = true;
-      await emitNative(tester, 'onMicMuted', true);
+      await emitNative(tester, 'onMicState', await native.handle(const MethodCall('getAudioState')));
       expect(find.text('Mic Off'), findsOneWidget);
       expect(
         find.text(
@@ -1066,7 +1066,7 @@ void main() {
     }, reducedMotion: true);
   });
 
-  testWidgets('Late onMicMuted ignored when microphone is already stopped', (
+  testWidgets('Stopped recorder snapshot clears a stale mute', (
     tester,
   ) async {
     await withConnectedApp(tester, (native) async {
@@ -1077,9 +1077,46 @@ void main() {
       expect(native.recording, isFalse);
       expect(find.text('Phone microphone is off.'), findsOneWidget);
 
-      await emitNative(tester, 'onMicMuted', false);
+      await emitNative(tester, 'onMicState', {'micRequested': false, 'recording': false, 'micMuted': true});
       expect(find.text('Phone microphone is off.'), findsOneWidget);
       expect(find.text('Phone microphone is on.'), findsNothing);
+    }, reducedMotion: true);
+  });
+
+  testWidgets('A mute during recorder startup survives the start completion', (tester) async {
+    await withConnectedApp(tester, (native) async {
+      final mic = find.byKey(const ValueKey('phoneMicrophone'));
+      await tester.ensureVisible(mic);
+      await tester.tap(mic);
+      await tester.pump();
+      native.startPending = Completer<void>();
+      await tester.tap(mic);
+      await tester.pump();
+      native.micMuted = true;
+      await emitNative(tester, 'onMicState', {'micRequested': true, 'recording': false, 'micMuted': true});
+      native.startPending!.complete();
+      await tester.pumpAndSettle();
+      expect(native.micMuted, isTrue);
+      expect(find.text('Mic Off'), findsOneWidget);
+      expect(find.textContaining('Microphone muted.'), findsOneWidget);
+    }, reducedMotion: true);
+  });
+
+  testWidgets('A requested mic waits for input and can be stopped during route recovery', (tester) async {
+    await withConnectedApp(tester, (native) async {
+      final waiting = {'micRequested': true, 'recording': false, 'micMuted': false};
+      await emitNative(tester, 'onMicState', waiting);
+      expect(find.text('Mic waiting for input'), findsOneWidget);
+      expect(find.text('Mic On'), findsNothing);
+      await emitNative(tester, 'onMicState', {...waiting, 'recording': true});
+      expect(find.text('Mic On'), findsOneWidget);
+      await emitNative(tester, 'onMicState', waiting);
+      final mic = find.byKey(const ValueKey('phoneMicrophone'));
+      await tester.ensureVisible(mic);
+      await tester.tap(mic);
+      await tester.pumpAndSettle();
+      expect(native.recording, isFalse);
+      expect(find.text('Mic Off'), findsOneWidget);
     }, reducedMotion: true);
   });
 
@@ -1088,7 +1125,7 @@ void main() {
   ) async {
     await withConnectedApp(tester, (native) async {
       native.micMuted = true;
-      await emitNative(tester, 'onMicMuted', true);
+      await emitNative(tester, 'onMicState', await native.handle(const MethodCall('getAudioState')));
       expect(find.text('Mic Off'), findsOneWidget);
 
       final source = find.byKey(const ValueKey('micSource'));
@@ -1101,7 +1138,7 @@ void main() {
       expect(native.recording, isTrue);
       expect(native.micMuted, isTrue);
       expect(find.text('Mic Off'), findsOneWidget);
-      expect(find.text('Microphone muted.'), findsOneWidget);
+      expect(find.textContaining('Microphone muted.'), findsOneWidget);
     }, reducedMotion: true);
   });
 
@@ -1111,7 +1148,7 @@ void main() {
       await withConnectedApp(tester, (native) async {
         final mic = find.byKey(const ValueKey('phoneMicrophone'));
         native.micMuted = true;
-        await emitNative(tester, 'onMicMuted', true);
+        await emitNative(tester, 'onMicState', await native.handle(const MethodCall('getAudioState')));
         expect(find.text('Mic Off'), findsOneWidget);
 
         native.rejectStop = true;

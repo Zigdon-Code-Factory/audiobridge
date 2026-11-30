@@ -28,6 +28,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.net.wifi.WifiManager
+import io.flutter.plugin.common.MethodChannel
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
@@ -39,7 +40,16 @@ class AudioForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var serverName: String = "AudioBridge"
-    private var isMicMuted: Boolean = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastMic: MicState? = null
+    private class PendingStart(var muted: Boolean = false)
+    private var pendingStart: PendingStart? = null
+    private val checkMic = Runnable { syncMic() }
+    private var notificationQueued = false
+    private val postNotification = Runnable {
+        notificationQueued = false
+        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification())
+    }
     private var isPaused: Boolean = false
     private var mediaPlaying: Boolean = false
     private var mediaSession: MediaSessionCompat? = null
@@ -60,20 +70,15 @@ class AudioForegroundService : Service() {
         fun triggerHeadsetToggle() {
             instance?.onHeadsetToggle()
         }
+
+        fun refreshMic(replay: Boolean = false) { instance?.syncMic(replay) }
+        fun pendingStartMuted() = instance?.pendingStart?.muted == true
     }
 
     private val actionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                ACTION_TOGGLE_MIC -> {
-                    if (NativeMic.isRunning()) {
-                        toggleSoftMute()
-                    } else {
-                        Handler(Looper.getMainLooper()).post {
-                            MainActivity.methodChannel?.invokeMethod("onMediaAction", "toggleMic")
-                        }
-                    }
-                }
+                ACTION_TOGGLE_MIC -> toggleMic()
                 ACTION_TOGGLE_PAUSE -> {
                     Handler(Looper.getMainLooper()).post {
                         MainActivity.methodChannel?.invokeMethod("onMediaAction", "togglePause")
@@ -150,35 +155,46 @@ class AudioForegroundService : Service() {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastHeadsetToggle < 400) return
         lastHeadsetToggle = now
-        val running = NativeMic.isRunning()
-        Log.i(TAG, "Headset toggle: micRunning=$running micMuted=${NativeMic.isMuted()}")
-        if (running) {
-            toggleSoftMute()
-        } else if (MainActivity.methodChannel != null) {
+        if (!NativeMic.state().requested && pendingStart == null) {
             pendingHeadsetStartCueUntil = now + 5000L
-            Handler(Looper.getMainLooper()).post {
-                MainActivity.methodChannel?.invokeMethod("onMediaAction", "toggleMic")
-            }
-        } else {
-            playCue(muted = true)
         }
+        toggleMic()
     }
 
-    private fun toggleSoftMute() {
-        val muted = !NativeMic.isMuted()
-        NativeMic.setMuted(muted)
-        isMicMuted = muted
-        Log.i(TAG, "Soft mute toggled: muted=$muted")
-        updateNotification()
-        playCue(muted)
-        Handler(Looper.getMainLooper()).post {
-            val channel = MainActivity.methodChannel
-            if (channel != null) {
-                channel.invokeMethod("onMicMuted", muted)
-            } else {
-                Log.w(TAG, "onMicMuted skipped: methodChannel is null")
-            }
+    private fun toggleMic() {
+        val mic = NativeMic.state()
+        if (mic.requested) {
+            NativeMic.setMuted(!mic.muted)
+            syncMic()
+            playCue(!mic.muted)
+            return
         }
+        // A second tap can arrive before Flutter has submitted the first start.
+        pendingStart?.let { it.muted = !it.muted; return }
+        val channel = MainActivity.methodChannel ?: return
+        val request = PendingStart()
+        pendingStart = request
+        channel.invokeMethod("onMediaAction", "startMic", object : MethodChannel.Result {
+            private fun done() {
+                if (instance !== this@AudioForegroundService) return
+                if (pendingStart === request) pendingStart = null
+                syncMic()
+            }
+            override fun success(result: Any?) = done()
+            override fun error(code: String, message: String?, details: Any?) = done()
+            override fun notImplemented() = done()
+        })
+    }
+
+    private fun syncMic(replay: Boolean = false) {
+        val mic = NativeMic.state()
+        if (replay || mic != lastMic) {
+            lastMic = mic
+            MainActivity.methodChannel?.invokeMethod("onMicState", mic.toMap())
+            updateNotification()
+        }
+        handler.removeCallbacks(checkMic)
+        if (mic.requested) handler.postDelayed(checkMic, 500)
     }
 
     /** Two short tones: rising when the mic turns on, falling when it is muted. */
@@ -263,7 +279,6 @@ class AudioForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Handle state updates from Flutter
         if (intent?.action == ACTION_UPDATE_STATE) {
-            isMicMuted = intent.getBooleanExtra("micMuted", isMicMuted)
             isPaused = intent.getBooleanExtra("paused", isPaused)
             mediaPlaying = intent.getBooleanExtra("mediaPlaying", mediaPlaying)
             serverName = intent.getStringExtra("serverName") ?: serverName
@@ -275,19 +290,20 @@ class AudioForegroundService : Service() {
             startForegroundWithTypes(buildNotification())
             if (android.os.SystemClock.elapsedRealtime() <= pendingHeadsetStartCueUntil) {
                 pendingHeadsetStartCueUntil = 0L
-                playCue(muted = false)
+                val mic = NativeMic.state()
+                if (mic.requested) playCue(muted = mic.muted)
             }
             return START_NOT_STICKY
         }
 
         serverName = intent?.getStringExtra("serverName") ?: "AudioBridge"
-        isMicMuted = false
         isPaused = false
         mediaPlaying = false
 
         val notification = buildNotification()
 
         startForegroundWithTypes(notification)
+        syncMic()
 
         acquireWakeLock()
         return START_NOT_STICKY
@@ -295,6 +311,7 @@ class AudioForegroundService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        handler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(actionReceiver) } catch (_: Exception) {}
         mediaSession?.run { isActive = false; release() }
         mediaSession = null
@@ -328,14 +345,10 @@ class AudioForegroundService : Service() {
             this, 3, disconnectIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val statusText = when {
-            isPaused -> "Paused"
-            isMicMuted -> "Streaming (mic off)"
-            else -> "Streaming audio"
-        }
-
-        val micIcon = if (isMicMuted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_btn_speak_now
-        val micLabel = if (isMicMuted) "Mic On" else "Mic Off"
+        val mic = NativeMic.state()
+        val openToStartMic = !mic.requested && MainActivity.methodChannel == null
+        val statusText = (if (isPaused) "Paused" else "Streaming audio") + " · " + mic.status
+        val micIcon = if (mic.capturing && !mic.muted) android.R.drawable.ic_btn_speak_now else android.R.drawable.ic_lock_silent_mode
 
         val pauseIcon = if (mediaPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val pauseLabel = if (mediaPlaying) "Pause" else "Play"
@@ -346,7 +359,9 @@ class AudioForegroundService : Service() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openPending)
             .setOngoing(true)
-            .addAction(micIcon, micLabel, micPending)
+            .setOnlyAlertOnce(true)
+            .addAction(micIcon, if (openToStartMic) "Open app" else mic.action,
+                if (openToStartMic) openPending else micPending)
             .addAction(pauseIcon, pauseLabel, pausePending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", disconnectPending)
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
@@ -355,8 +370,11 @@ class AudioForegroundService : Service() {
     }
 
     private fun updateNotification() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(NOTIFICATION_ID, buildNotification())
+        // Coalesce rapid updates and read the recorder when the notification is posted.
+        if (!notificationQueued) {
+            notificationQueued = true
+            handler.postDelayed(postNotification, 250)
+        }
     }
 
     private fun createNotificationChannel() {

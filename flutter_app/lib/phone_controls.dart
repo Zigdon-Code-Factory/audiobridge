@@ -44,6 +44,7 @@ class PhoneAudioControls extends StatefulWidget {
     required this.mediaPlaying,
     required this.recording,
     this.micMuted = false,
+    this.micWaiting = false,
     required this.micAllowed,
     required this.micBusy,
     this.micUnknown = false,
@@ -69,6 +70,7 @@ class PhoneAudioControls extends StatefulWidget {
   final bool mediaPlaying;
   final bool recording;
   final bool micMuted;
+  final bool micWaiting;
   final bool micAllowed;
   final bool micBusy;
   final bool micUnknown;
@@ -150,7 +152,7 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
   @override
   Widget build(BuildContext context) {
     final percent = (widget.muted ? 0 : widget.volume * 100).round();
-    final micActive = widget.recording && !widget.micMuted;
+    final micActive = widget.recording && !widget.micMuted && !widget.micWaiting;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -167,7 +169,7 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
             message:
                 widget.micUnknown
                     ? 'Stop microphone to confirm it is off'
-                    : !widget.micAllowed && widget.recording
+                    : widget.micWaiting || (!widget.micAllowed && widget.recording)
                     ? 'Stop phone microphone'
                     : micActive
                     ? 'Turn phone microphone off'
@@ -201,6 +203,8 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
                       ? 'Stop microphone'
                       : !widget.micAllowed
                       ? 'Mic on first phone'
+                      : widget.micWaiting
+                      ? 'Mic waiting for input'
                       : micActive
                       ? 'Mic On'
                       : 'Mic Off',

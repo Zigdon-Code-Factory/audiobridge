@@ -30,6 +30,8 @@ add_custom_target(voice_models
     VERBATIM
 )
 function(copy_voice_runtime target)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/voice_models.rc")
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/models")
     add_dependencies(${target} voice_models)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

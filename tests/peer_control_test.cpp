@@ -23,7 +23,7 @@ int main() {
     assert(!RemoteControl::decode(bytes, 15, decoded));
     assert(RemoteControl::decode(bytes, 16, decoded) && RemoteControl::valid(decoded));
     for (uint32_t operation = 0; operation < 32; ++operation) {
-        const bool allowed = operation <= 12 || operation == 16;
+        const bool allowed = operation <= RemoteControl::setLocalMicEnabled || operation == 16;
         auto request = RemoteControl::Request{1, 1, operation, operation == 2 ? 5 : operation == 10 ? 50 : operation == 11 ? 300 : operation == 16 ? 0x10 : 0};
         assert(RemoteControl::valid(request) == allowed);
         request.value = -1;
@@ -55,7 +55,7 @@ int main() {
     assert(server.getApprovedPeers().at("persisted-admin").admin);
     int applied = 0;
     auto apply = [&](const RemoteControl::Request& request) -> std::string {
-        assert(request.command == 1 || request.command == 16);
+        assert(request.command == 1 || request.command == 16 || request.command == RemoteControl::setLocalMicEnabled);
         ++applied;
         return "";
     };
@@ -97,7 +97,7 @@ int main() {
             assert(reader.response() == "AB_ACCEPT2" && reader.handshake("legacy", legacyKey));
             reader.ready();
             eventually([&] { return server.getClientCount() == 2; });
-            command(reader, 100, 1, 30);
+            command(reader, 100, RemoteControl::setLocalMicEnabled, 1);
             assert(reader.packet(RemoteControl::resultType).find("Read only") != std::string::npos);
             command(reader, 101, 99, 1);
             assert(reader.packet(RemoteControl::resultType).find("Invalid command") != std::string::npos);
@@ -107,7 +107,7 @@ int main() {
             reader.control(CTRL_DISCONNECT);
             eventually([&] { return server.getClientCount() == 1; });
         }
-        command(phone, 2, 1, 20);
+        command(phone, 2, RemoteControl::setLocalMicEnabled, 1);
         eventually([&] { server.processControls(apply); return applied == 1; });
         assert(phone.packet(RemoteControl::resultType).find("\"ok\":true") != std::string::npos);
         command(phone, 3, 99, 1);
@@ -117,7 +117,7 @@ int main() {
         command(phone, 5, 1, 20, 20);
         assert(phone.packet(RemoteControl::resultType).find("Invalid request size") != std::string::npos);
         assert(!server.getApprovedPeers().at("legacy").admin);
-        command(phone, 6, 1, 30);
+        command(phone, 6, RemoteControl::setLocalMicEnabled, 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         assert(server.setPeerAdmin(id, false));
         assert(server.setPeerAdmin(id, true));

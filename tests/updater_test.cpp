@@ -97,7 +97,8 @@ int main(int argumentCount, char** arguments) {
         assert(!trustedUrl(address));
     for (const auto& name : {"../audiobridge.exe", "/audiobridge.exe", "approved_peers.txt", "audiobridge_settings.txt",
                              "licenses/../audiobridge.exe", "licenses/./file", "licenses/path./file", "licenses/file:stream",
-                             "licenses\\a.dll", "other.exe"})
+                             "licenses\\a.dll", "other.exe", "voice-models/subdir/test.onnx",
+                             "voice-models/new.dll", "voice-models/con.onnx", "voice-models/model.exe.onnx"})
         assert(!allowedBundlePath(name));
     assert(allowedBundlePath("licenses/onnxruntime/LICENSE"));
     const auto root = fs::temp_directory_path() / ("audiobridge-updater-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
@@ -108,7 +109,7 @@ int main(int argumentCount, char** arguments) {
     const std::vector<std::string> names = {"audiobridge.exe", "audiobridge-updater.exe", "onnxruntime.dll",
         "voice-models/deepfilternet3_streaming.onnx", "voice-models/fastenhancer_l.onnx",
         "voice-models/fastenhancer_zoom_ft_v5.onnx", "voice-models/fastenhancer_zoom_ft_v5_dml.onnx",
-        "voice-models/garble_v6_distilled_streaming.onnx",
+        "voice-models/garble_v6_distilled_streaming.onnx", "voice-models/future_model_v9.onnx",
         "voice-models/dpdfnet8_48khz_hr.onnx", "voice-models/silero_vad.onnx", "licenses/onnxruntime/LICENSE"};
     for (const auto& name : names) {
         write(root / "new" / name, "new");

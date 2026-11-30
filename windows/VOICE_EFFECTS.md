@@ -56,6 +56,17 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
   - **FastEnhancer-L** (CPU, 4.4 MB): stock 48 kHz streaming enhancement with 17 ms model delay (0% GPU).
   - **FastEnhancer-L v5 (Fine-tune)** uses the stock architecture fine-tuned for noisy calls. It has a 17 ms model delay. Choose CPU (4.8 MB) or a DirectML GPU (12.4 MB).
   - **GarbleRestoreNet v6 (Distilled)** uses a 10 ms model delay and an independent streaming network trained with FastEnhancer-L v5 as its teacher. The same 10.9 MB export runs on CPU and DirectML.
+  - **OpenAL Tiny (Preview)** uses a 7.3 MB streaming checkpoint with 10 ms model delay. It was fine-tuned on 2,000 scenes rendered with OpenAL Soft. Select the integrated Radeon to offload the CPU, or use the CPU while gaming.
+
+  Measured p95 inference time per hop on a Ryzen 7 9800X3D with two inference threads and DirectML GPUs, using 500 timed calls per device after 100 warmup calls:
+
+  | Model | Hop budget | CPU | Integrated Radeon | RX 6900 XT |
+  | --- | ---: | ---: | ---: | ---: |
+  | FastEnhancer-L v5 | 4.17 ms | 2.14 ms | 4.64 ms | 0.99 ms |
+  | GarbleRestoreNet v6 | 10 ms | 5.40 ms | 4.00 ms | 2.46 ms |
+  | OpenAL Tiny (Preview) | 10 ms | 1.23 ms | 1.39 ms | 0.78 ms |
+
+  These times cover inference on consecutive hops. With Windows scheduling included, Tiny met 11,984 of 12,000 deadlines across two one-minute paced runs on the integrated Radeon. Model delay is the network's fixed audio delay.
   - **DPDFNet8 HR** (CPU, 14.2 MB): 50 ms model delay, heavier 8-block dual-path RNN model for tougher noise and reverb (0% GPU).
   - **Inworld Realtime** (Discrete GPU · DirectML FP16, 129.4 MB): 53 ms model delay, 58M-parameter FP16 streaming voice isolator running on your high-performance DirectML GPU (AMD/NVIDIA/Intel) with zero-copy GPU state buffers.
   Expand **Model & rendering device** to switch models, inspect the comparison table, or pick a specific DirectML GPU (`Auto` prefers the highest-VRAM discrete GPU; integrated GPUs under 4 GB VRAM are flagged as slow, and live inference overload raises an inline warning). The status line also reports live **Mic → post-processed** latency (`Local mic` or `Phone mic` + model lookahead + DSP wall time).

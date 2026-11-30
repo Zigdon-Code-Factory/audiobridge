@@ -10,6 +10,11 @@
 #include <algorithm>
 
 namespace app_update {
+// Model data may be added between releases. Keep it in one directory, with a
+// single .onnx extension and a portable filename, including on Windows devices.
+static constexpr char modelPathPattern[] =
+    "voice-models/(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9_-]{0,95}\\.onnx";
+
 static const std::vector<std::string> requiredFiles = {
     "audiobridge.exe", "audiobridge-updater.exe", "onnxruntime.dll",
     "voice-models/deepfilternet3_streaming.onnx", "voice-models/fastenhancer_l.onnx",
@@ -109,9 +114,10 @@ std::string sha256File(const std::filesystem::path& file) {
 }
 
 bool allowedBundlePath(const std::string& name) {
+    static const std::regex modelPath(modelPathPattern);
     if (std::find(requiredFiles.begin(), requiredFiles.end(), name) != requiredFiles.end() ||
         name == "DirectML.dll" || name == "onnxruntime_providers_shared.dll" ||
-        name == "voice-models/inworld_realtime_fp16.onnx" ||
+        std::regex_match(name, modelPath) ||
         name == "msvcp140.dll" || name == "msvcp140_1.dll" || name == "vcruntime140.dll" || name == "vcruntime140_1.dll" ||
         name == "README.md" || name == "VOICE_EFFECTS.md" || name == "DEVICE_PERMISSIONS.md" || name == "UPDATING.md") return true;
     if (name.size() > 200 || name.rfind("licenses/", 0) != 0 || name.back() == '/' ||
@@ -207,11 +213,13 @@ static std::wstring literal(std::wstring text) {
 }
 
 void extractBundle(const std::filesystem::path& archive, const std::filesystem::path& destination) {
+    const std::wstring modelPattern(modelPathPattern, modelPathPattern + sizeof(modelPathPattern) - 1);
     const std::wstring script = L"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; "
         L"$archive=[IO.Compression.ZipFile]::OpenRead(" + literal(archive.wstring()) + L"); $root=" + literal(destination.wstring()) + L"; "
         L"try { $total=0L; $seen=@{}; foreach($entry in $archive.Entries) { $name=$entry.FullName; "
         L"if($name.EndsWith('/')){continue}; if($name.Contains('\\') -or $name -match '(^|/)\\.\\.?(/|$)' -or $name -match '[. ](/|$)'){throw 'Unsafe update entry'}; "
-        L"if($name -cnotmatch '^(audiobridge\\.exe|audiobridge-updater\\.exe|onnxruntime\\.dll|onnxruntime_providers_shared\\.dll|DirectML\\.dll|msvcp140(?:_1)?\\.dll|vcruntime140(?:_1)?\\.dll|voice-models/(deepfilternet3_streaming|fastenhancer_l|fastenhancer_zoom_ft_v5|fastenhancer_zoom_ft_v5_dml|garble_v6_distilled_streaming|dpdfnet8_48khz_hr|inworld_realtime_fp16|silero_vad)\\.onnx|README\\.md|VOICE_EFFECTS\\.md|DEVICE_PERMISSIONS\\.md|UPDATING\\.md|licenses/[A-Za-z0-9_. /-]+)$'){throw 'Unexpected update entry'}; "
+        L"if($name -cnotmatch '^(audiobridge\\.exe|audiobridge-updater\\.exe|onnxruntime\\.dll|onnxruntime_providers_shared\\.dll|DirectML\\.dll|msvcp140(?:_1)?\\.dll|vcruntime140(?:_1)?\\.dll|" + modelPattern +
+        L"|README\\.md|VOICE_EFFECTS\\.md|DEVICE_PERMISSIONS\\.md|UPDATING\\.md|licenses/[A-Za-z0-9_. /-]+)$'){throw 'Unexpected update entry'}; "
         L"if($seen.ContainsKey($name)){throw 'Duplicate update entry'}; $seen[$name]=$true; $total+=$entry.Length; if($total -gt 600MB -or $seen.Count -gt 100){throw 'Update too large'}; "
         L"$path=Join-Path $root $name; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))|Out-Null; "
         L"$input=$entry.Open(); try{$output=[IO.File]::Open($path,'CreateNew','Write','None'); try{$buffer=New-Object byte[] 65536; $copied=0L; while(($count=$input.Read($buffer,0,$buffer.Length)) -gt 0){$copied+=$count; if($copied -gt $entry.Length){throw 'Invalid update size'}; $output.Write($buffer,0,$count)}; if($copied -ne $entry.Length){throw 'Truncated update'}}finally{$output.Dispose()}}finally{$input.Dispose()} "

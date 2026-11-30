@@ -1,6 +1,13 @@
-# AudioBridge 0.2.7
+# AudioBridge 0.2.8
 
-Windows adds two 48 kHz microphone cleanup models. Open **Audio Processing → Model & rendering device** to choose a model and processor.
+Open **Audio Processing → Model & rendering device** on Windows to select a cleanup model and see its recommended processor.
+
+## New in 0.2.8
+
+- **OpenAL Tiny (Preview)** adds a 34,837-parameter model trained on moving room sounds, including recorded chair casters. This release uses the first-pass checkpoint. Choose the integrated Radeon to offload the CPU, the 9800X3D CPU to leave both GPUs free, or a discrete GPU for the lowest measured processing time.
+- **Processor guidance** is shown in the model selector and comparison table. FastEnhancer-L v5 works well on the 9800X3D CPU or RX 6900 XT. GarbleRestoreNet v6 was fastest on the RX 6900 XT. The stock CPU models and Inworld's discrete-GPU mode remain available.
+- **Admin phones can switch PC microphone passthrough** from PC settings. The phone shows the selected microphone and distinguishes active capture from a disconnected device. Windows remembers the selected microphone while passthrough is off.
+- Android build 14 reports when phone capture is waiting for input and preserves mute during route changes. The Windows package includes Tiny in the executable so version 0.2.7 can install it using **App updates**.
 
 ## New in 0.2.7
 
@@ -113,7 +120,7 @@ Windows adds two 48 kHz microphone cleanup models. Open **Audio Processing → M
   user-writable folder and run `audiobridge.exe`. Keep its updater, runtime DLLs
   and `voice-models` folder together. WebView2 is required.
 - **Android:** install `AudioBridge-Android.apk` over the existing app; no uninstall
-  is needed. Android 0.2.7 build 13 upgrades build 12.
+  is needed. Android 0.2.8 build 14 upgrades build 13.
   This sideload build retains the existing signing identity.
 - **Upgrading Windows from 0.2.6 or earlier** requires one manual ZIP installation because those updaters reject the new model filenames. Close AudioBridge, then extract the entire Windows ZIP over your current application folder to keep your settings and pairings. Android can use its in-app updater.
 - A calling-app microphone still needs a working VB-CABLE or AudioBridge virtual

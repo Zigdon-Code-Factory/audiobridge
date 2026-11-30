@@ -96,7 +96,8 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   double _latencyMs = 0.0;
   String _deviceId = '';
   String _deviceName = 'AudioBridge';
-  bool _isRecording = true; // mic on by default
+  bool _isRecording = false; // Includes an open mic request waiting for a route.
+  bool _micWaiting = false;
   // Soft mute from a headset tap or the notification: the mic keeps running but sends silence.
   bool _micMuted = false;
   bool _isMuted = false; // audio output mute
@@ -179,21 +180,19 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
         case 'onDesktopResult':
           _desktopControls.receiveResult(call.arguments as String? ?? '');
           break;
-        case 'onMicMuted':
-          if (!mounted || !_isRecording) break;
+        case 'onMicState':
+          if (!mounted || _disposing || call.arguments is! Map ||
+              (_state != ConnectionState_.connected && _state != ConnectionState_.connecting)) break;
           setState(() {
-            _micMuted = call.arguments == true;
-            _micMessage = _micMuted
-                ? 'Microphone muted. Double-tap your headset or tap the mic button to unmute.'
-                : 'Phone microphone is on.';
+            _applyMicState(call.arguments as Map);
+            if (!_micUnknown && !_micBusy) _micMessage = _micStatus;
           });
-          if (_state == ConnectionState_.connected) _updateServiceState();
           break;
         case 'onMediaAction':
           final action = call.arguments as String?;
           switch (action) {
-            case 'toggleMic':
-              _toggleMic(_micUnknown ? false : !_isRecording);
+            case 'startMic':
+              if (!_micUnknown) await _toggleMic(true);
               break;
             case 'togglePause':
               _mediaPlayPause();
@@ -644,7 +643,8 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       _micBusy = false;
       _micUnknown = false;
       _micMessage = '';
-      _isRecording = _resumeMicrophone;
+      _isRecording = false;
+      _micWaiting = false;
       _micMuted = false;
       _micDesired = _resumeMicrophone;
       _playbackMessage = '';
@@ -716,7 +716,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       await _channel.invokeMethod('setMuted', _isMuted);
       if (!mounted || epoch != _connectionEpoch) return;
 
-      if (_isRecording && _micAllowed) {
+      if (_micDesired && _micAllowed) {
         await _toggleMic(true, duringConnection: true);
         if (!mounted || epoch != _connectionEpoch) return;
       }
@@ -946,6 +946,22 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     }
   }
 
+  bool? _applyMicState(Map? audio) {
+    final requested = audio?['micRequested'] ?? audio?['recording'];
+    if (requested is! bool) return null;
+    _isRecording = requested;
+    _micWaiting = requested && audio?['recording'] != true;
+    _micMuted = requested && audio?['micMuted'] == true;
+    return requested;
+  }
+
+  String get _micStatus {
+    if (!_isRecording) return 'Phone microphone is off.';
+    if (_micWaiting) return _micMuted ? 'Waiting for microphone input (muted).' : 'Waiting for microphone input.';
+    if (_micMuted) return 'Microphone muted. Double-tap your headset or tap the mic button to unmute.';
+    return 'Phone microphone is on.';
+  }
+
   Future<void> _recoverLateMicrophone(int epoch) async {
     if (_disposing || !mounted) return;
     if (epoch != _connectionEpoch && _state == ConnectionState_.connected) return;
@@ -962,17 +978,15 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     final audio = await _readAudioState();
     if (!mounted || _disposing || epoch != _connectionEpoch) return;
     setState(() {
-      final actual = audio?['recording'];
-      if (actual is bool) _isRecording = actual;
-      _micMuted = _isRecording && audio?['micMuted'] == true;
+      final actual = _applyMicState(audio);
       _micUnknown = actual is! bool || _micStartsPending > 0;
       _micMessage = _micUnknown
           ? 'Microphone outcome is still unknown. Stop microphone or disconnect to recover.'
-          : 'Late microphone request settled. Current microphone: ${_isRecording ? 'On' : 'Off'}.${_isRecording && !_micDesired ? ' Retry stopping, or disconnect.' : ''}';
+          : 'Late microphone request settled. $_micStatus${_isRecording && !_micDesired ? ' Retry stopping, or disconnect.' : ''}';
     });
   }
 
-  Future<void> _toggleMic(bool enable, {bool duringConnection = false}) async {
+  Future<void> _toggleMic(bool enable, {bool duringConnection = false, bool startMuted = false}) async {
     if (enable && !_micAllowed) return;
     if (_micBusy || _serverAddress.isEmpty ||
         (_state != ConnectionState_.connected &&
@@ -989,7 +1003,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     try {
       if (enable) {
         final started = await _microphoneCall<bool>('startRecording', {
-          'ip': _serverAddress, 'port': 4012, 'micSource': _micSource,
+          'ip': _serverAddress, 'port': 4012, 'micSource': _micSource, 'muted': startMuted,
         });
         if (started != true) throw StateError('Audio input did not start');
         if (!mounted || epoch != _connectionEpoch) return;
@@ -1001,16 +1015,15 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       } else {
         await _microphoneCall('stopRecording');
       }
+      final audio = await _readAudioState();
       if (mounted && !_disposing && epoch == _connectionEpoch) {
         setState(() {
-          _isRecording = enable && !stoppedForOwnership;
-          _micMuted = false;   // starting or stopping the mic clears a headset mute
-          _micUnknown = _micStartsPending > 0;
+          _micUnknown = _applyMicState(audio) == null || _micStartsPending > 0;
           _micMessage = _micUnknown
-              ? 'A microphone start is still pending. Stop microphone or disconnect to recover.'
+              ? 'Microphone state is unknown. Stop microphone or disconnect to recover.'
               : stoppedForOwnership
               ? 'Phone microphone stopped because microphone access changed.'
-              : enable ? 'Phone microphone is on.' : 'Phone microphone is off.';
+              : _micStatus;
         });
       }
     } catch (error) {
@@ -1018,27 +1031,26 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       final audio = await _readAudioState();
       if (mounted && !_disposing && epoch == _connectionEpoch) {
         setState(() {
-          final actual = audio?['recording'];
-          if (actual is bool) _isRecording = actual;
-          _micMuted = _isRecording && audio?['micMuted'] == true;
+          final actual = _applyMicState(audio);
           _micUnknown = actual is! bool || _micStartsPending > 0;
           final requestedState = enable && !stoppedForOwnership;
           final operation = requestedState ? 'start' : 'stop';
           _micMessage = _micUnknown
               ? 'Could not confirm microphone $operation. State is unknown. Stop microphone to confirm it is off, or disconnect.'
               : actual == requestedState
-              ? 'Phone microphone is ${_isRecording ? 'on' : 'off'}. Current state verified after a request error.'
+              ? '$_micStatus Current state verified after a request error.'
+              : error is PlatformException && (error.code == 'NO_HANDSET_MIC' || error.code == 'HANDSET_MIC_FAILED')
+              ? 'Could not start phone microphone. ${error.message} Choose another source or retry.'
               : 'Could not $operation phone microphone. Current microphone: ${_isRecording ? 'On' : 'Off'}. ${_isRecording ? 'Retry stopping, or disconnect.' : 'You can retry starting it.'}';
         });
       }
     } finally {
       if (mounted && !_disposing && epoch == _connectionEpoch) setState(() => _micBusy = false);
-      if (_state == ConnectionState_.connected && epoch == _connectionEpoch) _updateServiceState();
     }
   }
 
   void _onMicButton() {
-    if (_isRecording && _micMuted && _micAllowed && !_micUnknown && !_micBusy) {
+    if (_isRecording && !_micWaiting && _micMuted && _micAllowed && !_micUnknown && !_micBusy) {
       _setMicMuted(false);
     } else {
       _toggleMic(_micUnknown ? false : !_isRecording);
@@ -1053,12 +1065,12 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     } catch (_) {
       return;
     }
+    final audio = await _readAudioState();
     if (!mounted || _disposing || epoch != _connectionEpoch || !_isRecording) return;
     setState(() {
-      _micMuted = muted;
-      _micMessage = muted ? 'Microphone muted.' : 'Phone microphone is on.';
+      _micUnknown = _applyMicState(audio) == null;
+      _micMessage = _micUnknown ? 'Microphone state is unknown.' : _micStatus;
     });
-    if (_state == ConnectionState_.connected) _updateServiceState();
   }
 
   Future<void> _switchMicSource(String source) async {
@@ -1074,10 +1086,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     }
     setState(() => _micSource = source);
     if (restart && _state == ConnectionState_.connected) {
-      await _toggleMic(true);
-      if (wasMuted && mounted && epoch == _connectionEpoch && _isRecording && !_micUnknown) {
-        await _setMicMuted(true);
-      }
+      await _toggleMic(true, startMuted: wasMuted);
     }
   }
 
@@ -1185,7 +1194,6 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   void _updateServiceState() {
     try {
       _channel.invokeMethod('updateServiceState', {
-        'micMuted': !_isRecording || _micMuted,
         'paused': _isPaused,
         'mediaPlaying': _nowPlayingStatus == 1,
         'serverName': _serverName,
@@ -1203,11 +1211,12 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       return;
     }
     final audio = results[0] as Map?;
-    if (audio?['recording'] == false && audio?['playing'] == false &&
+    if (audio?['recording'] == false && audio?['micRequested'] != true && audio?['playing'] == false &&
         results[1] == false && _micStartsPending == 0) {
       setState(() {
         _state = ConnectionState_.disconnected;
         _isRecording = false;
+        _micWaiting = false;
         _micMuted = false;
         _playbackApplying = false;
         _playbackRequested = null;
@@ -1240,9 +1249,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       });
     } else {
       setState(() {
-        final actual = audio?['recording'];
-        if (actual is bool) _isRecording = actual;
-        _micMuted = _isRecording && audio?['micMuted'] == true;
+        final actual = _applyMicState(audio);
         _micUnknown = actual is! bool || _micStartsPending > 0;
         _state = ConnectionState_.disconnectFailed;
         _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, stop AudioBridge from Android app settings.';
@@ -1325,7 +1332,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('AudioBridge · 0.2.7'),
+        title: const Text('AudioBridge · 0.2.8'),
         actions: [IconButton(
           tooltip: 'App updates',
           icon: const Icon(Icons.system_update_rounded),
@@ -1655,6 +1662,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               mediaPlaying: _nowPlayingStatus == 1,
               recording: _isRecording,
               micMuted: _micMuted,
+              micWaiting: _micWaiting,
               micAllowed: _micAllowed,
               micBusy: _micBusy,
               micUnknown: _micUnknown,

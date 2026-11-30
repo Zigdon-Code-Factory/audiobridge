@@ -799,7 +799,8 @@ public:
     AudioRecorder() : encoder_(nullptr), running_(false), sequence_(0) {}
 
     bool isRunning() const { return running_.load(); }
-    bool isActive() const { return running_.load() || wanted_.load(); }
+    bool isRequested() const { return wanted_.load(); }
+    bool isCapturing() const { return running_.load() && receivedFrames_.load(); }
     bool isMuted() const { return muted_.load(); }
     // Soft mute: the stream stays open (Bluetooth route and background mic access are kept)
     // and silence is sent instead of the microphone signal.
@@ -807,13 +808,15 @@ public:
 
     // Requested by the app: keep the microphone running until stopRequested().
     // Retries briefly if Bluetooth SCO or another route change disconnects the stream mid-start.
-    bool startRequested(const char* serverIp, int serverPort) {
-        const uint64_t token = ++requestToken_;
-        {
-            std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
-            wanted_ = true;
-            muted_ = false;
-        }
+    uint64_t prepareStart(int inputDeviceId, bool muted) {
+        std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
+        inputDeviceId_ = inputDeviceId;
+        muted_ = muted;
+        wanted_ = true;
+        return ++requestToken_;
+    }
+
+    bool startRequested(uint64_t token, const char* serverIp, int serverPort) {
         for (int attempt = 0; attempt < 6; ++attempt) {
             {
                 std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
@@ -836,9 +839,10 @@ public:
         return false;
     }
 
-    void stopRequested() {
-        ++requestToken_;
+    void stopRequested(uint64_t onlyForToken = 0) {
         std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
+        if (onlyForToken && requestToken_.load() != onlyForToken) return;
+        ++requestToken_;
         wanted_ = false;
         muted_ = false;
         stop();
@@ -874,6 +878,10 @@ public:
                ->setInputPreset(oboe::InputPreset::Unprocessed)
                ->setDataCallback(this)
                ->setErrorCallback(this);
+        if (inputDeviceId_ != oboe::Unspecified) {
+            builder.setDeviceId(inputDeviceId_);
+            if (oboe::AudioStreamBuilder::isAAudioSupported()) builder.setAudioApi(oboe::AudioApi::AAudio);
+        }
 
         oboe::Result result = builder.openStream(stream_);
         if (result != oboe::Result::OK) {
@@ -882,6 +890,13 @@ public:
             return false;
         }
 
+        if (inputDeviceId_ != oboe::Unspecified && stream_->getDeviceId() != inputDeviceId_) {
+            LOGE("Requested handset input %d, Android opened %d", inputDeviceId_, stream_->getDeviceId());
+            stream_->close();
+            stream_.reset();
+            cleanup();
+            return false;
+        }
         int32_t burst = stream_->getFramesPerBurst();
         if (burst > 0) {
             int32_t targetBuf = std::max<int32_t>(burst * 2, 96);
@@ -896,6 +911,7 @@ public:
             LOGI("Requested %d channels, got %d — will adapt", MIC_CHANNELS, actualChannels_);
         }
 
+        receivedFrames_ = false;
         running_ = true;
         result = stream_->requestStart();
         if (result != oboe::Result::OK) {
@@ -936,6 +952,7 @@ public:
         }
 
         auto* input = static_cast<const int16_t*>(audioData);
+        if (numFrames > 0) receivedFrames_.store(true, std::memory_order_relaxed);
         const bool isMuted = muted_.load(std::memory_order_relaxed);
         int fms = g_frameSizeMs.load(std::memory_order_relaxed);
         if (fms != 5 && fms != 10 && fms != 20) fms = 10;
@@ -1007,16 +1024,19 @@ public:
         // Any stream error (route change, Bluetooth SCO switch, audio server restart) reopens
         // the microphone for as long as the app wants it, retrying until it succeeds.
         LOGI("Recording stream ended (%s), reopening...", oboe::convertToText(error));
-        std::thread([this, stream]() {
+        const auto token = requestToken_.load();
+        std::thread([this, stream, token]() {
             {
                 std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
-                if (stream_.get() != stream) return;
+                if (requestToken_.load() != token || stream_.get() != stream) return;
                 stop();
+                if (!wanted_) return;
             }
+            // A later request owns its own start/recovery and input route.
             for (int attempt = 0; ; ++attempt) {
                 {
                     std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
-                    if (!wanted_ || running_ || serverIp_.empty()) return;
+                    if (requestToken_.load() != token || !wanted_ || running_ || serverIp_.empty()) return;
                     if (start(serverIp_.c_str(), serverPort_)) {
                         LOGI("Recording stream reopened after %d attempt(s)", attempt + 1);
                         return;
@@ -1042,6 +1062,8 @@ private:
     std::atomic<bool> running_;
     std::atomic<bool> muted_{false};
     std::atomic<bool> wanted_{false};   // written under lifecycleMutex_
+    std::atomic<bool> receivedFrames_{false};
+    int inputDeviceId_ = oboe::Unspecified;
     std::atomic<uint64_t> requestToken_{0};
     std::chrono::steady_clock::time_point streamStart_;
     std::atomic<uint32_t> sequence_;
@@ -1624,10 +1646,10 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeGetLatency(
 
 JNIEXPORT jboolean JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeStartRecording(
-        JNIEnv* env, jobject thiz, jstring serverIp, jint port) {
+        JNIEnv* env, jobject thiz, jlong token, jstring serverIp, jint port) {
 
     const char* ipStr = env->GetStringUTFChars(serverIp, nullptr);
-    bool result = g_recorder.startRequested(ipStr, port);
+    bool result = g_recorder.startRequested(token, ipStr, port);
     env->ReleaseStringUTFChars(serverIp, ipStr);
 
     if (result) {
@@ -1637,10 +1659,16 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeStartRecording(
     return result ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativePrepareRecording(
+        JNIEnv*, jobject, jint inputDeviceId, jboolean muted) {
+    return g_recorder.prepareStart(inputDeviceId, muted == JNI_TRUE);
+}
+
 JNIEXPORT void JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeStopRecording(
-        JNIEnv* env, jobject thiz) {
-    g_recorder.stopRequested();
+        JNIEnv* env, jobject thiz, jlong token) {
+    g_recorder.stopRequested(token);
 }
 
 JNIEXPORT void JNICALL
@@ -1648,14 +1676,10 @@ Java_com_audiobridge_audiobridge_NativeMic_setMuted(JNIEnv*, jobject, jboolean m
     g_recorder.setMuted(muted == JNI_TRUE);
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_audiobridge_audiobridge_NativeMic_isMuted(JNIEnv*, jobject) {
-    return g_recorder.isMuted() ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_audiobridge_audiobridge_NativeMic_isRunning(JNIEnv*, jobject) {
-    return g_recorder.isActive() ? JNI_TRUE : JNI_FALSE;
+JNIEXPORT jint JNICALL
+Java_com_audiobridge_audiobridge_NativeMic_stateFlags(JNIEnv*, jobject) {
+    if (!g_recorder.isRequested()) return 0;
+    return 1 | (g_recorder.isCapturing() ? 2 : 0) | (g_recorder.isMuted() ? 4 : 0);
 }
 
 JNIEXPORT void JNICALL
@@ -1684,13 +1708,10 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeSetVoiceCommunication(
 
 JNIEXPORT jdoubleArray JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeGetAudioState(JNIEnv* env, jobject) {
-    jdouble values[] = {g_player.isRunning() ? 1.0 : 0.0,
-                       g_recorder.isActive() ? 1.0 : 0.0,
-                       g_player.isMuted() ? 1.0 : 0.0,
-                       g_player.volume(), g_player.systemVolume(),
-                       g_recorder.isMuted() ? 1.0 : 0.0};
-    jdoubleArray result = env->NewDoubleArray(6);
-    if (result) env->SetDoubleArrayRegion(result, 0, 6, values);
+    jdouble values[] = {g_player.isRunning() ? 1.0 : 0.0, g_player.isMuted() ? 1.0 : 0.0,
+                       g_player.volume(), g_player.systemVolume()};
+    jdoubleArray result = env->NewDoubleArray(4);
+    if (result) env->SetDoubleArrayRegion(result, 0, 4, values);
     return result;
 }
 

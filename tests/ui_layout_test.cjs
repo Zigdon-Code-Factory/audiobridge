@@ -61,7 +61,8 @@ function usedSelectedMicrophone(calls) { return calls.some(call => call[0] === '
             window._setJitter = value => { if (window.__failCommand) throw Error('fixture command failure'); if (window.__noopCommand) return; window.__state.jitterBufferMs = Number(value); window.__calls.push(['jitter', value]); };
             window._selectDevice = value => { if (window.__failCommand) throw Error('fixture command failure'); if (window.__noopCommand) return; window.__state.currentDeviceIndex = Number(value); window.__calls.push(['device', value]); };
             window._selectOutDevice = value => { if (window.__failCommand) throw Error('fixture command failure'); if (window.__noopCommand) return; window.__state.currentOutDeviceIndex = Number(value); window.__calls.push(['output', value]); };
-            window._setLocalMic = value => { if (window.__failCommand) throw Error('fixture command failure'); window.__calls.push(['localMic', value]); if (window.__rejectLocalMic) return {applied:false, error:window.__rejectLocalMic}; Object.assign(window.__state, value === 'off' ? {localMic:false, localMicEnabled:false, localMicId:''} : {localMic:true, localMicEnabled:true, localMicId:value}); return {applied:true}; };
+            window._selectLocalMic = value => { window.__state.localMicId = value; return {applied:true}; };
+            window._setLocalMic = value => { if (window.__failCommand) throw Error('fixture command failure'); window.__calls.push(['localMic', value]); if (window.__rejectLocalMic) return {applied:false, error:window.__rejectLocalMic}; Object.assign(window.__state, value === 'off' ? {localMic:false, localMicEnabled:false} : {localMic:true, localMicEnabled:true, localMicId:value}); return {applied:true}; };
             window._openCableSetup = async () => { window.__calls.push(['setup']); return {applied:true}; };
             window._setCaptureMode = value => { if (window.__failCommand) throw Error('fixture command failure'); if (window.__noopCommand) return; window.__state.captureMode = value; window.__calls.push(['capture', value]); return {applied:true}; };
             window._approvePair = value => { window.__calls.push(['approve', value]); window.__state.pairRequest.pending = false; };
@@ -728,6 +729,10 @@ function usedSelectedMicrophone(calls) { return calls.some(call => call[0] === '
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.locator('#routingTab').click().catch(() => {});
         assert.equal(await page.locator('#localInput').inputValue(), '{0.0.1.00000000}.{antlion}');
+        await page.locator('#localInput').selectOption('{0.0.1.00000000}.{realtek}');
+        await page.waitForFunction(() => window.__state.localMicId.endsWith('{realtek}') && !window.__state.localMicEnabled);
+        await page.locator('#localInput').selectOption('{0.0.1.00000000}.{antlion}');
+        await page.waitForFunction(() => window.__state.localMicId.endsWith('{antlion}') && !window.__state.localMicEnabled);
         await page.locator('#localMic').check();
         await page.waitForFunction(() => window.__state.localMicEnabled === true);
         assert(usedSelectedMicrophone(await page.evaluate(() => window.__calls)), 'passthrough uses the selected microphone');

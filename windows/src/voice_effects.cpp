@@ -44,6 +44,8 @@ size_t modelHop(int model) {
     case VoiceSettings::ModelFastEnhancerV5:
     case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerHop;
     case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelOpenAlTiny:
+    case VoiceSettings::ModelOpenAlTinyGpu:
     case VoiceSettings::ModelGarbleV6Gpu: return GarbleHop;
     case VoiceSettings::ModelDpdfNet8: return DpdfHop;
     case VoiceSettings::ModelInworldGpu: return InworldBatchHop;
@@ -56,6 +58,8 @@ size_t modelDelay(int model) {
     case VoiceSettings::ModelFastEnhancerV5:
     case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerDelay;
     case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelOpenAlTiny:
+    case VoiceSettings::ModelOpenAlTinyGpu:
     case VoiceSettings::ModelGarbleV6Gpu: return GarbleDelay;
     case VoiceSettings::ModelDpdfNet8: return DpdfDelay;
     case VoiceSettings::ModelInworldGpu: return InworldDelay;
@@ -559,6 +563,10 @@ struct VoiceDsp::Impl {
         case VoiceSettings::ModelGarbleV6Gpu:
             loadWaveform(model, VoiceSettings::usesGpu(model) ? gpuDevice : -1, L"garble_v6_distilled_streaming.onnx");
             break;
+        case VoiceSettings::ModelOpenAlTiny:
+        case VoiceSettings::ModelOpenAlTinyGpu:
+            loadWaveform(model, VoiceSettings::usesGpu(model) ? gpuDevice : -1, L"tiny_openal_first_pass.onnx", L"OPENAL_TINY");
+            break;
         case VoiceSettings::ModelDpdfNet8:
             if (!dpdf) loadDpdfNet();
             break;
@@ -605,11 +613,8 @@ struct VoiceDsp::Impl {
         resetDfnState();
     }
 
-    void loadWaveform(int model, int requestedGpu, const wchar_t* filename) {
+    void loadWaveform(int model, int requestedGpu, const wchar_t* filename, const wchar_t* resource = nullptr) {
         if (waveform.model == model && waveform.requestedGpu == requestedGpu) return;
-        const auto modelPath = std::filesystem::path(modelDir) / filename;
-        if (!std::filesystem::exists(modelPath))
-            throw std::runtime_error(std::string("Missing voice-models/") + wideToUtf8(filename));
         int deviceId = -1;
         auto options = sessionOptions(2);
         if (VoiceSettings::usesGpu(model)) {
@@ -620,7 +625,19 @@ struct VoiceDsp::Impl {
             throw std::runtime_error("GPU noise removal requires a DirectML build");
 #endif
         }
-        auto session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), options);
+        std::unique_ptr<Ort::Session> session;
+        if (resource) {
+            const auto entry = FindResourceW(nullptr, resource, MAKEINTRESOURCEW(10));
+            const auto size = entry ? SizeofResource(nullptr, entry) : 0;
+            const auto data = entry ? LockResource(LoadResource(nullptr, entry)) : nullptr;
+            if (!data || !size) throw std::runtime_error("Missing embedded " + wideToUtf8(filename));
+            session = std::make_unique<Ort::Session>(environment(), data, size, options);
+        } else {
+            const auto modelPath = std::filesystem::path(modelDir) / filename;
+            if (!std::filesystem::exists(modelPath))
+                throw std::runtime_error("Missing voice-models/" + wideToUtf8(filename));
+            session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), options);
+        }
         Ort::AllocatorWithDefaultOptions allocator;
         std::vector<std::string> inNames, outNames;
         std::vector<std::vector<int64_t>> shapes;

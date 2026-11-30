@@ -62,6 +62,84 @@ void main() {
     expect(controls.canEdit, isTrue);
   });
 
+  testWidgets(
+    'PC mic follows desktop capture and requires current Admin access',
+    (tester) async {
+      void micSnapshot({
+        required bool admin,
+        required bool enabled,
+        required bool available,
+        bool running = false,
+        int revision = 1,
+      }) {
+        final state = snapshot(admin: admin, revision: revision);
+        (state['settings'] as Map<String, Object>).addAll({
+          'localMicEnabled': enabled,
+          'localMicRunning': running,
+          'localMicAvailable': available,
+          'localMicName': 'Desk microphone',
+        });
+        controls.receiveState(jsonEncode(state));
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnimatedBuilder(
+              animation: controls,
+              builder:
+                  (_, _) => SingleChildScrollView(
+                    child: DesktopSettingsPanel(controls: controls),
+                  ),
+            ),
+          ),
+        ),
+      );
+      final toggle = find.byKey(const ValueKey('desktop-local-mic'));
+      controls.receiveState(jsonEncode(snapshot(admin: true)));
+      await tester.pump();
+      expect(toggle, findsNothing);
+      await controls.send(DesktopControlState.localMicCommand, 1);
+      micSnapshot(admin: false, enabled: false, available: true);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+      expect(calls, isEmpty);
+      micSnapshot(admin: true, enabled: false, available: true);
+      await tester.pump();
+      await tester.tap(toggle);
+      await tester.pump();
+      final request = calls.single.arguments as Map;
+      expect(request['command'], DesktopControlState.localMicCommand);
+      expect(request['value'], 1);
+      controls.receiveResult(
+        jsonEncode({'request': request['request'], 'ok': true}),
+      );
+      expect(controls.busy, isTrue);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      micSnapshot(
+        admin: true,
+        enabled: true,
+        available: true,
+        running: true,
+        revision: 2,
+      );
+      await tester.pump();
+      expect(controls.busy, isFalse);
+      expect(find.textContaining('Capturing on the PC.'), findsOneWidget);
+      micSnapshot(admin: true, enabled: true, available: false, revision: 3);
+      await tester.pump();
+      expect(
+        find.textContaining('Waiting for the microphone.'),
+        findsOneWidget,
+      );
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+      micSnapshot(admin: true, enabled: false, available: false, revision: 4);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+      controls.reset(notify: false);
+    },
+  );
+
   testWidgets('Old servers and readers cannot edit or send commands', (
     tester,
   ) async {

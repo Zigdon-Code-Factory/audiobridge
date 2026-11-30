@@ -6,6 +6,7 @@
 #include <cstring>
 #include <ctime>
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -114,6 +115,7 @@ struct AppSettings {
     bool rawPcm = true;            // true = zero-lookahead 16-bit PCM, false = Opus
     bool loopbackMode = true;
     std::string localMicSource = "off";   // "off" or a recording endpoint ID (UTF-8)
+    std::string preferredLocalMic;        // selected endpoint even while passthrough is off
     std::string localMicName;             // display name of the selected PC microphone
     bool preferNativeMic = true;
     std::string inputDeviceName;   // empty = default
@@ -156,6 +158,7 @@ static AppSettings loadSettings() {
         else if (key == "output") { s.outputDeviceName = val; }
         else if (key == "local_mic") s.localMicSource = val.empty() ? "off" : val;
         else if (key == "local_mic_name") s.localMicName = val;
+        else if (key == "local_mic_preferred") s.preferredLocalMic = val;
         else if (key == "native_mic") { s.preferNativeMic = (val != "0"); }
         else if (key == "voice") { s.voice = VoiceSettings::parse(val); }
     }
@@ -174,6 +177,7 @@ static void saveSettings(const AppSettings& s) {
     file << "output=" << s.outputDeviceName << "\n";
     file << "local_mic=" << s.localMicSource << "\n";
     file << "local_mic_name=" << s.localMicName << "\n";
+    file << "local_mic_preferred=" << s.preferredLocalMic << "\n";
     file << "native_mic=" << (s.preferNativeMic ? "1" : "0") << "\n";
     file << "voice=" << s.voice.serialize() << "\n";
 }
@@ -225,7 +229,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
 
-    gui.addLogMessage("AudioBridge Server v0.2.7 starting...");
+    gui.addLogMessage("AudioBridge Server v0.2.8 starting...");
 
     // Load saved settings
     AppSettings settings = loadSettings();
@@ -688,23 +692,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return true;
     };
     // Returns an empty string on success, otherwise the reason shown to the user.
-    gui.setLocalMicCallback([&](const std::string& source) -> std::string {
+    auto setLocalMic = [&](const std::string& source, bool selectOnly) -> std::string {
+        if (selectOnly && settings.localMicSource != "off") return "The PC microphone changed. Select it again.";
         if (source == "off") {
+            if (settings.localMicSource != "off") settings.preferredLocalMic = settings.localMicSource;
             closeLocalMic();
         } else {
             refreshLocalInputs();
             const auto id = resolveLocalSource(source);
             if (id.empty()) return unavailableReason(source);
-            if (id != localMicId && !openLocalMic(id)) return localMicError;
+            if (!selectOnly && id != localMicId && !openLocalMic(id)) return localMicError;
+            settings.preferredLocalMic = source;
             for (const auto& [inputId, name] : localInputs) if (inputId == id) settings.localMicName = ServerGui::wideToUtf8(name);
         }
         localMicError.clear();
         loggedLocalMicError.clear();
         localRetrySeconds = 5;
-        settings.localMicSource = source;
+        if (!selectOnly) settings.localMicSource = source;
         saveSettings(settings);
         return std::string();
-    });
+    };
+    gui.setLocalMicCallback(setLocalMic);
     refreshLocalInputs();
     auto nextInputRefresh = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
@@ -934,8 +942,23 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     auto lastMicStatus = VirtualMicrophone::Status::Starting;
     uint32_t controlRevision = 0;
     std::string previousControlState;
+    std::string previousSelectedMic;
+    auto selectedLocalMic = [&]() -> std::string {
+        if (settings.localMicSource != "off") return settings.localMicSource;
+        if (!settings.preferredLocalMic.empty()) return settings.preferredLocalMic;
+        // Older settings kept just the display name when switching off.
+        for (const auto& [id, name] : localInputs)
+            if (ServerGui::wideToUtf8(name) == settings.localMicName) return ServerGui::wideToUtf8(id);
+        return localInputs.empty() ? std::string() : ServerGui::wideToUtf8(localInputs.front().first);
+    };
     auto lastControlState = startTime - std::chrono::seconds(1);
     auto controlSnapshot = [&]() {
+        const auto selected = selectedLocalMic();
+        const auto endpointId = utf8ToWide(selected);
+        const auto input = std::find_if(localInputs.begin(), localInputs.end(), [&](const auto& item) {
+            return item.first == endpointId;
+        });
+        const auto micName = input == localInputs.end() ? settings.localMicName : ServerGui::wideToUtf8(input->second);
         const auto& voice = settings.voice;
         const bool voiceReady = voiceEffects.stateJson().find("\"ready\":true") != std::string::npos;
         const std::string state = "{\"jitter\":" + std::to_string(settings.jitterBufferMs) +
@@ -943,12 +966,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             ",\"loopback\":" + (loopbackMode ? "true" : "false") + ",\"captureReady\":" + (capture.isRunning() ? "true" : "false") +
             ",\"outputReady\":" + ((useVirtualMic.load() ? virtualMic.status() == VirtualMicrophone::Status::Ready : render.isRunning()) ? "true" : "false") +
             ",\"voiceReady\":" + (voiceReady ? "true" : "false") +
+            ",\"localMicEnabled\":" + (settings.localMicSource != "off" ? "true" : "false") +
+            ",\"localMicRunning\":" + (localMic && localMic->isRunning() && !localMic->hasFailed() ? "true" : "false") +
+            ",\"localMicAvailable\":" + (input != localInputs.end() ? "true" : "false") +
+            ",\"localMicName\":\"" + ServerGui::remoteLabel(micName, 80) + "\"" +
+            ",\"localMicError\":\"" + ServerGui::remoteLabel(settings.localMicSource == "off" ? "" : localMicError, 160) + "\"" +
             ",\"noise\":" + std::to_string(voice.noise) + ",\"strength\":" + std::to_string(voice.strength) +
             ",\"gate\":" + std::to_string(voice.gate) + ",\"threshold\":" + std::to_string(voice.threshold) +
             ",\"hold\":" + std::to_string(voice.holdMs) + ",\"lowCut\":" + std::to_string(voice.lowCut) +
             ",\"makeup\":" + std::to_string(voice.makeupDb) + "," +
             gui.remoteDevicesJson();
-        if (state != previousControlState) { previousControlState = state; ++controlRevision; }
+        if (state != previousControlState || selected != previousSelectedMic) {
+            previousControlState = state;
+            previousSelectedMic = selected;
+            ++controlRevision;
+        }
         return state + ",\"revision\":" + std::to_string(controlRevision) + "}";
     };
 
@@ -963,6 +995,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             if (request.command != 16 && !request.revision) return "A current settings revision is required";
             std::string error;
             if (request.command <= 6) error = gui.applyRemoteAudio(request.command, request.value);
+            else if (request.command == RemoteControl::setLocalMicEnabled) {
+                const auto source = selectedLocalMic();
+                if (request.value && source.empty()) return "No usable PC microphone is connected.";
+                if ((settings.localMicSource != "off") != (request.value != 0))
+                    error = setLocalMic(request.value ? source : "off", false);
+            }
             else if (request.command == 16) error = applyRemoteMedia(request.value);
             else {
                 if (voiceEffects.stateJson().find("\"ready\":true") == std::string::npos)
@@ -1123,7 +1161,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
         stats.localMicEnabled = settings.localMicSource != "off";
         stats.localMic = localMic != nullptr;
-        stats.localMicId = stats.localMicEnabled ? utf8ToWide(settings.localMicSource) : std::wstring();
+        stats.localMicId = utf8ToWide(selectedLocalMic());
         stats.localMicName = settings.localMicName;
         stats.localMicError = localMic ? std::string() : localMicError;
         stats.localInputs = localInputs;

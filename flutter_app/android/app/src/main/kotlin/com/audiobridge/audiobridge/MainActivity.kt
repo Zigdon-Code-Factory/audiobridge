@@ -64,8 +64,9 @@ class MainActivity : FlutterActivity() {
     private external fun nativeStopAudio()
     private external fun nativeFeedAudio(data: ByteArray)
     private external fun nativeGetLatency(): Double
-    private external fun nativeStartRecording(serverIp: String, port: Int): Boolean
-    private external fun nativeStopRecording()
+    private external fun nativePrepareRecording(inputDeviceId: Int, muted: Boolean): Long
+    private external fun nativeStartRecording(token: Long, serverIp: String, port: Int): Boolean
+    private external fun nativeStopRecording(token: Long = 0)
     private external fun nativeSetMuted(muted: Boolean)
     private external fun nativeSetVolume(volume: Float)
     private external fun nativeSetSystemVolume(volume: Float)
@@ -413,6 +414,19 @@ class MainActivity : FlutterActivity() {
                         }
                         val btActive = wantBt && bluetoothScoActive
                         val waitForBtRoute = btActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        val inputId = if (micSource == "phone") {
+                            val manager = getSystemService(AudioManager::class.java)
+                            val handset = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                            if (handset == null) {
+                                result.error("NO_HANDSET_MIC", "Android could not find a built-in microphone.", null)
+                                return@setMethodCallHandler
+                            }
+                            handset.id
+                        } else 0
+                        val muted = (args?.get("muted") == true) xor AudioForegroundService.pendingStartMuted()
+                        val token = nativePrepareRecording(inputId, muted)
+                        AudioForegroundService.refreshMic()
 
                         Thread {
                             if (waitForBtRoute) {
@@ -429,6 +443,7 @@ class MainActivity : FlutterActivity() {
                             }
 
                             if (recordingSeq.get() != seq) {
+                                nativeStopRecording(token)
                                 runOnUiThread { result.success(false) }
                                 return@Thread
                             }
@@ -439,7 +454,7 @@ class MainActivity : FlutterActivity() {
                                 // never silences AudioBridge playback during BT mic sessions.
                                 nativeSetVoiceCommunication(true)
                                 if (recordingSeq.get() != seq) {
-                                    nativeSetVoiceCommunication(false)
+                                    nativeStopRecording(token)
                                     runOnUiThread { result.success(false) }
                                     return@Thread
                                 }
@@ -447,10 +462,9 @@ class MainActivity : FlutterActivity() {
                                 nativeSetVoiceCommunication(false)
                             }
 
-                            val started = nativeStartRecording(ip, port)
+                            val started = nativeStartRecording(token, ip, port)
                             if (recordingSeq.get() != seq) {
-                                if (started) nativeStopRecording()
-                                if (btActive) nativeSetVoiceCommunication(false)
+                                nativeStopRecording(token)
                                 runOnUiThread { result.success(false) }
                                 return@Thread
                             }
@@ -460,7 +474,7 @@ class MainActivity : FlutterActivity() {
 
                             runOnUiThread {
                                 if (recordingSeq.get() != seq) {
-                                    if (started) nativeStopRecording()
+                                    nativeStopRecording(token)
                                     result.success(false)
                                     return@runOnUiThread
                                 }
@@ -478,7 +492,10 @@ class MainActivity : FlutterActivity() {
                                 } else {
                                     stopBluetoothSco()
                                 }
-                                result.success(started)
+                                AudioForegroundService.refreshMic()
+                                if (!started && micSource == "phone") {
+                                    result.error("HANDSET_MIC_FAILED", "Android could not open the built-in microphone.", null)
+                                } else result.success(started)
                             }
                         }.start()
                     }
@@ -486,6 +503,7 @@ class MainActivity : FlutterActivity() {
                 "stopRecording" -> {
                     val seq = recordingSeq.incrementAndGet()
                     nativeStopRecording()
+                    AudioForegroundService.refreshMic()
                     stopBluetoothSco()
                     Thread {
                         if (recordingSeq.get() == seq) {
@@ -496,6 +514,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "setMicMuted" -> {
                     NativeMic.setMuted(call.arguments as? Boolean ?: false)
+                    AudioForegroundService.refreshMic()
                     result.success(null)
                 }
                 "setMuted" -> {
@@ -513,7 +532,6 @@ class MainActivity : FlutterActivity() {
                     if (args != null) {
                         val updateIntent = Intent(this@MainActivity, AudioForegroundService::class.java).apply {
                             action = AudioForegroundService.ACTION_UPDATE_STATE
-                            putExtra("micMuted", args["micMuted"] as? Boolean ?: false)
                             putExtra("paused", args["paused"] as? Boolean ?: false)
                             putExtra("mediaPlaying", args["mediaPlaying"] as? Boolean ?: false)
                             putExtra("serverName", args["serverName"] as? String ?: "AudioBridge")
@@ -587,12 +605,10 @@ class MainActivity : FlutterActivity() {
                     val state = nativeGetAudioState()
                     result.success(mapOf(
                         "playing" to (state[0] != 0.0),
-                        "recording" to (state[1] != 0.0),
-                        "muted" to (state[2] != 0.0),
-                        "volume" to state[3],
-                        "systemVolume" to state[4],
-                        "micMuted" to (state.getOrNull(5) == 1.0)
-                    ))
+                        "muted" to (state[1] != 0.0),
+                        "volume" to state[2],
+                        "systemVolume" to state[3]
+                    ) + NativeMic.state().toMap())
                 }
                 else -> result.notImplemented()
             }
@@ -622,6 +638,7 @@ class MainActivity : FlutterActivity() {
         unregisterVolumeTracking()
         if (methodChannel === instanceChannel) {
             methodChannel = null
+            AudioForegroundService.refreshMic(replay = true)
         }
         instanceChannel = null
         super.onDestroy()
@@ -632,6 +649,7 @@ class MainActivity : FlutterActivity() {
         if (instanceChannel != null) {
             methodChannel = instanceChannel
             activeInstance = this
+            AudioForegroundService.refreshMic(replay = true)
         }
         appUpdater?.onResume()
     }

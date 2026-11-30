@@ -1,7 +1,7 @@
 param(
-    [string]$Version = '0.2.7',
+    [string]$Version = '0.2.8',
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.7'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.8'),
     [string]$VisualStudioDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -37,6 +37,7 @@ if (Test-Path -LiteralPath (Join-Path $build 'licenses/directml')) {
     Copy-Item -LiteralPath (Join-Path $build 'licenses/directml') -Destination $licenses -Recurse
 }
 Copy-Item -LiteralPath (Join-Path $build 'voice-models/licenses') -Destination (Join-Path $licenses 'voice-models') -Recurse
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'models/openal-tiny-notice.txt') -Destination (Join-Path $licenses 'voice-models')
 $dependencies = @{
     opus = 'opus-src/COPYING'
     mbedtls = 'mbedtls-src/LICENSE'

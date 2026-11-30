@@ -7,6 +7,7 @@ namespace RemoteControl {
 constexpr uint8_t requestType = 0x0b;
 constexpr uint8_t stateType = 0x0b;
 constexpr uint8_t resultType = 0x0c;
+constexpr uint32_t setLocalMicEnabled = 13;
 struct Request {
     uint32_t id = 0;
     uint32_t revision = 0;
@@ -28,7 +29,7 @@ inline bool valid(const Request& request) {
     case 0: return value == 0;
     case 1: return value >= 0 && value <= 150;
     case 2: return value == 2 || value == 5 || value == 10 || value == 20;
-    case 3: case 4: case 7: case 9: case 12: return value == 0 || value == 1;
+    case 3: case 4: case 7: case 9: case 12: case setLocalMicEnabled: return value == 0 || value == 1;
     case 5: case 6: return value >= 0 && value <= 8;
     case 8: return value >= 0 && value <= 100;
     case 10: return value >= 10 && value <= 90;

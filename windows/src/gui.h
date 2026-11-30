@@ -103,8 +103,9 @@ public:
     void setDeviceChangeCallback(DeviceChangeCallback cb) { onDeviceChange_ = cb; }
     void setOutDeviceChangeCallback(DeviceChangeCallback cb) { onOutDeviceChange_ = cb; }
     static std::string wideToUtf8(const std::wstring& ws);
+    static std::string remoteLabel(const std::string& s, size_t maxBytes);
     // Returns an empty string when applied, otherwise a user-facing reason.
-    using LocalMicCallback = std::function<std::string(const std::string&)>;
+    using LocalMicCallback = std::function<std::string(const std::string&, bool selectOnly)>;
     void setLocalMicCallback(LocalMicCallback cb) { onLocalMic_ = cb; }
     void setCaptureModeCallback(CaptureModeCallback cb) { onCaptureMode_ = cb; }
     void setTickCallback(TickCallback cb) { onTick_ = cb; }
@@ -123,8 +124,8 @@ private:
     std::string buildStateJson();
     int getCurrentDeviceIndex() const;
     int getCurrentOutDeviceIndex() const;
-
     static std::string escapeJson(const std::string& s);
+
 
     std::unique_ptr<webview::webview> webview_;
     std::unique_ptr<AppUpdater> updater_;
