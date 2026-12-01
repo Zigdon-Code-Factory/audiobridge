@@ -144,6 +144,10 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   int _nowPlayingDurationMs = 0;
 
   RawDatagramSocket? _discoverySocket;
+  // PCs added by IP address. iOS cannot broadcast without Apple's multicast entitlement,
+  // so it finds PCs by probing these and recently used addresses directly.
+  final Set<String> _manualHosts = {};
+  bool _discoveryReopening = false;
   Timer? _discoveryTimer;
   Timer? _keepaliveTimer;
   Timer? _timeoutTimer;
@@ -327,7 +331,12 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   // --- Persistence ---
 
   Future<Directory> get _appDir async {
-    final dir = Directory('/data/data/com.audiobridge.audiobridge/files');
+    // iOS apps are sandboxed; the native side returns the app's Application Support folder.
+    final path = Platform.isIOS
+        ? await _channel.invokeMethod<String>('getAppDirectory')
+        : '/data/data/com.audiobridge.audiobridge/files';
+    if (path == null || path.isEmpty) throw StateError('App storage is unavailable');
+    final dir = Directory(path);
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -501,46 +510,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     final epoch = ++_discoveryEpoch;
 
     try {
-      final socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        0,
-        reuseAddress: true,
-      );
-      if (!mounted || epoch != _discoveryEpoch) {
-        socket.close();
-        return;
-      }
-      _discoverySocket = socket;
-      socket.broadcastEnabled = true;
-
-      socket.listen((event) {
-        if (!mounted || epoch != _discoveryEpoch) return;
-        if (event == RawSocketEvent.read) {
-          final datagram = socket.receive();
-          if (datagram != null) {
-            final msg = String.fromCharCodes(datagram.data);
-            if (msg.startsWith('AB_OFFER|')) {
-              final parts = msg.split('|');
-              if (parts.length >= 3) {
-                final name = parts[1];
-                final port = int.tryParse(parts[2]) ?? 4012;
-                final mac = parts.length >= 4 ? parts[3] : '';
-                final ip = datagram.address.address;
-
-                _discoveredServers[mac.isNotEmpty ? mac : ip] = _DiscoveredServer(
-                  name: name,
-                  ip: ip,
-                  port: port,
-                  mac: mac,
-                );
-
-                _updateKnownServerStatus(name, mac, ip);
-                setState(() {});
-              }
-            }
-          }
-        }
-      });
+      if (await _openDiscoverySocket(epoch) == null) return;
 
       _sendDiscovery();
       _discoveryTimer = Timer.periodic(
@@ -553,7 +523,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
           _stopDiscovery();
           setState(() {
             _state = ConnectionState_.disconnected;
-            _statusMessage = 'Scan timed out';
+            _statusMessage = Platform.isIOS
+                ? 'Scan timed out. If your PC was not found, use Add PC by IP address.'
+                : 'Scan timed out';
           });
         }
       });
@@ -583,38 +555,178 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     }
   }
 
-  Future<void> _sendDiscovery() async {
-    final sock = _discoverySocket;
-    if (sock == null) return;
-    final data = Uint8List.fromList('AB_DISCOVER'.codeUnits);
-    final targets = <String>{'255.255.255.255'};
+  Future<RawDatagramSocket?> _openDiscoverySocket(int epoch) async {
+    final socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      0,
+      reuseAddress: true,
+    );
+    if (!mounted || epoch != _discoveryEpoch) {
+      socket.close();
+      return null;
+    }
+    _discoverySocket = socket;
+    socket.broadcastEnabled = !Platform.isIOS;
 
-    try {
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLinkLocal: false,
-      );
-      for (final iface in interfaces) {
-        for (final addr in iface.addresses) {
-          final parts = addr.address.split('.');
-          if (parts.length == 4 && parts[0] != '127') {
-            targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+    socket.listen((event) {
+      if (!mounted || epoch != _discoveryEpoch) return;
+      if (event == RawSocketEvent.read) {
+        final datagram = socket.receive();
+        if (datagram != null) {
+          final msg = String.fromCharCodes(datagram.data);
+          if (msg.startsWith('AB_OFFER|')) {
+            final parts = msg.split('|');
+            if (parts.length >= 3) {
+              final name = parts[1];
+              final port = int.tryParse(parts[2]) ?? 4012;
+              final mac = parts.length >= 4 ? parts[3] : '';
+              final ip = datagram.address.address;
+
+              _discoveredServers[mac.isNotEmpty ? mac : ip] = _DiscoveredServer(
+                name: name,
+                ip: ip,
+                port: port,
+                mac: mac,
+              );
+
+              _updateKnownServerStatus(name, mac, ip);
+              setState(() {});
+            }
           }
         }
       }
-    } catch (_) {}
+    }, onError: (Object _) {
+      // A refused send closes the socket (for example before iOS Local Network access
+      // is granted). The next probe round opens a new one.
+    }, onDone: () {
+      if (identical(_discoverySocket, socket)) _discoverySocket = null;
+    });
+    return socket;
+  }
+
+  Future<void> _sendDiscovery() async {
+    var sock = _discoverySocket;
+    if (sock == null) {
+      if (_state != ConnectionState_.discovering || _discoveryReopening) return;
+      _discoveryReopening = true;
+      try {
+        sock = await _openDiscoverySocket(_discoveryEpoch);
+      } catch (_) {
+        return;
+      } finally {
+        _discoveryReopening = false;
+      }
+      if (sock == null) return;
+    }
+    final data = Uint8List.fromList('AB_DISCOVER'.codeUnits);
+    final targets = <String>{};
+
+    // iOS rejects broadcast sends without Apple's multicast entitlement, and a rejected
+    // send closes the socket, so iOS only probes known and manually added addresses.
+    if (!Platform.isIOS) {
+      targets.add('255.255.255.255');
+      try {
+        final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+          includeLinkLocal: false,
+        );
+        for (final iface in interfaces) {
+          for (final addr in iface.addresses) {
+            final parts = addr.address.split('.');
+            if (parts.length == 4 && parts[0] != '127') {
+              targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+            }
+          }
+        }
+      } catch (_) {}
+    }
 
     for (final s in _knownServers) {
       if (s.lastIp.isNotEmpty) {
         targets.add(s.lastIp);
       }
     }
+    targets.addAll(_manualHosts);
 
     for (final host in targets) {
       try {
         sock.send(data, InternetAddress(host), 4011);
       } catch (_) {}
     }
+  }
+
+  void _onScanPressed() {
+    // Without broadcast, an iOS scan with no known address has nothing to probe.
+    final hasProbeTargets =
+        _manualHosts.isNotEmpty || _knownServers.any((s) => s.lastIp.isNotEmpty);
+    if (Platform.isIOS && _state != ConnectionState_.discovering && !hasProbeTargets) {
+      _showAddServerDialog();
+      return;
+    }
+    _startDiscovery();
+  }
+
+  Future<void> _addManualServer(String ip) async {
+    _manualHosts.add(ip);
+    if (_state == ConnectionState_.discovering) {
+      await _sendDiscovery();
+    } else {
+      await _startDiscovery();
+    }
+  }
+
+  void _showAddServerDialog() {
+    final controller = TextEditingController();
+    String? addressError;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (context, updateDialog) {
+        void submit() {
+          final address = InternetAddress.tryParse(controller.text.trim());
+          if (address == null || address.type != InternetAddressType.IPv4) {
+            updateDialog(() => addressError = 'Enter an IPv4 address, such as 192.168.1.20.');
+            return;
+          }
+          Navigator.pop(ctx);
+          _addManualServer(address.address);
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Add PC by IP address'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'iPhone cannot scan the whole network. On the PC, run ipconfig and '
+                'enter the IPv4 address of its Wi-Fi or Ethernet adapter.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => submit(),
+                onChanged: (_) {
+                  if (addressError != null) updateDialog(() => addressError = null);
+                },
+                decoration: InputDecoration(
+                  labelText: 'PC IP address',
+                  hintText: '192.168.1.20',
+                  errorText: addressError,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(onPressed: submit, child: const Text('Find PC')),
+          ],
+        );
+      }),
+    );
   }
 
   void _stopDiscovery() {
@@ -1252,7 +1364,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
         final actual = _applyMicState(audio);
         _micUnknown = actual is! bool || _micStartsPending > 0;
         _state = ConnectionState_.disconnectFailed;
-        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, stop AudioBridge from Android app settings.';
+        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, ${Platform.isIOS ? 'close AudioBridge from the app switcher' : 'stop AudioBridge from Android app settings'}.';
       });
     }
   }
@@ -1333,7 +1445,8 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       backgroundColor: cs.surface,
       appBar: AppBar(
         title: const Text('AudioBridge · 0.2.9'),
-        actions: [IconButton(
+        // The updater installs APKs; iOS builds are installed from Xcode instead.
+        actions: [if (!Platform.isIOS) IconButton(
           tooltip: 'App updates',
           icon: const Icon(Icons.system_update_rounded),
           onPressed: () => showDialog<void>(context: context, builder: (context) => AppUpdateDialog(
@@ -1827,7 +1940,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               child: FilledButton.icon(
                 onPressed: (isConnecting || isPairPending)
                     ? null
-                    : _startDiscovery,
+                    : _onScanPressed,
                 icon: reduceMotion && (isScanning || isConnecting)
                     ? Icon(
                         isScanning
@@ -1885,6 +1998,17 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
                 style: Theme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+
+          if (Platform.isIOS && !isConnecting && !isPairPending)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton.icon(
+                key: const ValueKey('addServerByIp'),
+                onPressed: _showAddServerDialog,
+                icon: const Icon(Icons.add_link_rounded),
+                label: const Text('Add PC by IP address'),
               ),
             ),
 
