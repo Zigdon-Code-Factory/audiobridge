@@ -1,4 +1,18 @@
-OpenAL Tiny (Preview), AudioBridge 0.2.8
+OpenAL speech enhancement models, AudioBridge 0.2.9
+
+FastEnhancer-L OpenAL is a fine-tune of FastEnhancer-L v5. The CPU export
+and DirectML export use the same checkpoint and 200-sample streaming hops.
+CPU ONNX SHA-256
+a543373aa4d0b5d6d481b468d76f423d9d5d3a059753a5df91d523ffffa2969f
+DirectML ONNX SHA-256
+8e9817f726838238797efcd0f955dfe3747043db551c1ef21c8185f82fd9a806
+
+OpenAL Tiny (Refined) uses the distilled Tiny backbone and a learned
+48-band recurrent gain correction. It runs at 48 kHz with 480-sample hops.
+ONNX SHA-256
+a8f0a7e0ad11b17636ed3102bdb62ff64b20b299b804cf97ef9f0eb47d5965e0
+
+OpenAL Tiny (Preview), first released in AudioBridge 0.2.8
 
 First-pass GarbleRestoreNet Tiny checkpoint, 34,837 trainable parameters.
 48 kHz mono, stateful 480-sample hops. ONNX SHA-256:

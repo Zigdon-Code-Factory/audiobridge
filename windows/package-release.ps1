@@ -1,7 +1,7 @@
 param(
-    [string]$Version = '0.2.8',
+    [string]$Version = '0.2.9',
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.8'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.9'),
     [string]$VisualStudioDirectory = ''
 )
 $ErrorActionPreference = 'Stop'

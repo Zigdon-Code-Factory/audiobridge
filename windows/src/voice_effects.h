@@ -31,11 +31,16 @@ struct VoiceSettings {
     static constexpr int ModelGarbleV6Gpu = 7;
     static constexpr int ModelOpenAlTiny = 8;
     static constexpr int ModelOpenAlTinyGpu = 9;
-    static constexpr int ModelCount = 10;
+    static constexpr int ModelFastEnhancerOpenAl = 10;
+    static constexpr int ModelFastEnhancerOpenAlGpu = 11;
+    static constexpr int ModelOpenAlTinyRefined = 12;
+    static constexpr int ModelOpenAlTinyRefinedGpu = 13;
+    static constexpr int ModelCount = 14;
 
     static constexpr bool usesGpu(int model) {
         return model == ModelInworldGpu || model == ModelFastEnhancerV5Gpu ||
-               model == ModelGarbleV6Gpu || model == ModelOpenAlTinyGpu;
+               model == ModelGarbleV6Gpu || model == ModelOpenAlTinyGpu ||
+               model == ModelFastEnhancerOpenAlGpu || model == ModelOpenAlTinyRefinedGpu;
     }
 
     bool noise = true;

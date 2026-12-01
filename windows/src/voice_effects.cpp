@@ -41,9 +41,13 @@ constexpr double Pi = 3.14159265358979323846;
 size_t modelHop(int model) {
     switch (model) {
     case VoiceSettings::ModelFastEnhancerL:
+    case VoiceSettings::ModelFastEnhancerOpenAl:
+    case VoiceSettings::ModelFastEnhancerOpenAlGpu:
     case VoiceSettings::ModelFastEnhancerV5:
     case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerHop;
     case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelOpenAlTinyRefined:
+    case VoiceSettings::ModelOpenAlTinyRefinedGpu:
     case VoiceSettings::ModelOpenAlTiny:
     case VoiceSettings::ModelOpenAlTinyGpu:
     case VoiceSettings::ModelGarbleV6Gpu: return GarbleHop;
@@ -55,9 +59,13 @@ size_t modelHop(int model) {
 size_t modelDelay(int model) {
     switch (model) {
     case VoiceSettings::ModelFastEnhancerL:
+    case VoiceSettings::ModelFastEnhancerOpenAl:
+    case VoiceSettings::ModelFastEnhancerOpenAlGpu:
     case VoiceSettings::ModelFastEnhancerV5:
     case VoiceSettings::ModelFastEnhancerV5Gpu: return FastEnhancerDelay;
     case VoiceSettings::ModelGarbleV6:
+    case VoiceSettings::ModelOpenAlTinyRefined:
+    case VoiceSettings::ModelOpenAlTinyRefinedGpu:
     case VoiceSettings::ModelOpenAlTiny:
     case VoiceSettings::ModelOpenAlTinyGpu:
     case VoiceSettings::ModelGarbleV6Gpu: return GarbleDelay;
@@ -558,6 +566,16 @@ struct VoiceDsp::Impl {
             break;
         case VoiceSettings::ModelFastEnhancerV5Gpu:
             loadWaveform(model, gpuDevice, L"fastenhancer_zoom_ft_v5_dml.onnx");
+            break;
+        case VoiceSettings::ModelFastEnhancerOpenAl:
+            loadWaveform(model, -1, L"fastenhancer_openal.onnx", L"OPENAL_FE_CPU");
+            break;
+        case VoiceSettings::ModelFastEnhancerOpenAlGpu:
+            loadWaveform(model, gpuDevice, L"fastenhancer_openal_dml.onnx", L"OPENAL_FE_DML");
+            break;
+        case VoiceSettings::ModelOpenAlTinyRefined:
+        case VoiceSettings::ModelOpenAlTinyRefinedGpu:
+            loadWaveform(model, VoiceSettings::usesGpu(model) ? gpuDevice : -1, L"tiny_openal_refined.onnx", L"OPENAL_TINY_REFINED");
             break;
         case VoiceSettings::ModelGarbleV6:
         case VoiceSettings::ModelGarbleV6Gpu:

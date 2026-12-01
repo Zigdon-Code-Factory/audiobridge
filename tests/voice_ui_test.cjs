@@ -97,10 +97,11 @@ async function main() {
     assert.match(element('voiceModelSummary').textContent, /FastEnhancer-L v5 \(Fine-tune\) · Ryzen 7 9800X3D \(CPU\) · 4\.8 MB/);
     assert.match(element('voiceStatus').textContent, /FastEnhancer-L v5 \(Fine-tune\) \(Ryzen 7 9800X3D CPU\) · CPU 1\.9% · GPU 0\.0%/);
     assert.equal(element('voiceGpu').disabled, false);
-    for (const [model, gpuId] of [[4, 6], [5, 7], [8, 9]]) {
+    for (const [model, gpuId] of [[4, 6], [5, 7], [8, 9], [10, 11], [12, 13]]) {
         context.updateVoice({ voice: { ...v, settings: '1 20 1 35 800 1 0 ' + model + ' 1' } });
         assert.equal(element('voiceGpu').value, '-2'); // A saved GPU preference alone keeps CPU inference.
         assert.deepEqual(element('voiceGpu').options.map(o => o.value), ['-2', '-1', '0']);
+        if (model === 10 || model === 12) assert.match(element('voiceGpu').options[0].textContent, /Recommended/);
         element('voiceGpu').value = '0';
         await element('voiceGpu').events.input(); await timer();
         assert.equal(sent, '1 20 1 35 800 1 0 ' + gpuId + ' 0');
@@ -112,6 +113,10 @@ async function main() {
         await element('voiceGpu').events.input(); await timer();
         assert.equal(sent, '1 20 1 35 800 1 0 ' + model + ' 0');
     }
+    context.updateVoice({ voice: { ...v, settings: '1 20 1 35 800 1 0 13 1', gpuDevices: [
+        { id: 0, name: 'RX 6900 XT', integrated: false }, { id: 1, name: 'Integrated Radeon', integrated: true }
+    ] } });
+    assert.deepEqual(element('voiceGpu').options.filter(o => o.textContent.includes('Recommended')).map(o => o.value), ['1']);
     element('voiceGpu').value = '-1';
     element('voiceGpu').events.input(); await timer();
     element('voiceModel').value = '0';

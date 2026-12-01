@@ -51,22 +51,28 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
 
 ## Controls
 
-- **Noise removal** offers six native 48 kHz streaming models:
+- **Noise removal** offers nine native 48 kHz streaming models:
   - **DeepFilterNet3** (default, CPU, 12.3 MB): 32 ms model delay, balanced quality and light CPU load (0% GPU).
   - **FastEnhancer-L** (CPU, 4.4 MB): stock 48 kHz streaming enhancement with 17 ms model delay (0% GPU).
   - **FastEnhancer-L v5 (Fine-tune)** uses the stock architecture fine-tuned for noisy calls. It has a 17 ms model delay. Choose CPU (4.8 MB) or a DirectML GPU (12.4 MB).
   - **GarbleRestoreNet v6 (Distilled)** uses a 10 ms model delay and an independent streaming network trained with FastEnhancer-L v5 as its teacher. The same 10.9 MB export runs on CPU and DirectML.
   - **OpenAL Tiny (Preview)** uses a 7.3 MB streaming checkpoint with 10 ms model delay. It was fine-tuned on 2,000 scenes rendered with OpenAL Soft. Select the integrated Radeon to offload the CPU, or use the CPU while gaming.
+  - **FastEnhancer-L OpenAL (Fine-tune)** adds a 17 ms model delay. Use the 9800X3D CPU for moving room noise. A discrete DirectML GPU can offload the CPU. The integrated Radeon exceeded its 4.17 ms hop budget in testing.
+  - **OpenAL Tiny (Refined)** adds a 10 ms model delay and supports CPU and DirectML. Its additional recurrent layer learns when to suppress moving sounds and when to preserve speech. Choose the integrated Radeon for offload or the CPU to keep both GPUs available.
 
-  Measured p95 inference time per hop on a Ryzen 7 9800X3D with two inference threads and DirectML GPUs, using 500 timed calls per device after 100 warmup calls:
+  Measured p95 inference time per hop on a Ryzen 7 9800X3D (two CPU threads) and DirectML GPUs. The 0.2.9 measurements used 1,200 stateful calls per device after 160 warmup calls. Earlier models used 500 calls after 100 warmup calls.
 
   | Model | Hop budget | CPU | Integrated Radeon | RX 6900 XT |
   | --- | ---: | ---: | ---: | ---: |
   | FastEnhancer-L v5 | 4.17 ms | 2.14 ms | 4.64 ms | 0.99 ms |
   | GarbleRestoreNet v6 | 10 ms | 5.40 ms | 4.00 ms | 2.46 ms |
   | OpenAL Tiny (Preview) | 10 ms | 1.23 ms | 1.39 ms | 0.78 ms |
+  | FastEnhancer-L OpenAL (Fine-tune) | 4.17 ms | 3.60 ms | 5.78 ms | 4.97 ms |
+  | OpenAL Tiny (Refined) | 10 ms | 1.94 ms | 1.79 ms | 1.55 ms |
 
-  These times cover inference on consecutive hops. With Windows scheduling included, Tiny met 11,984 of 12,000 deadlines across two one-minute paced runs on the integrated Radeon. Model delay is the network's fixed audio delay.
+  These times cover inference on consecutive hops. In a separate one-minute paced run on the integrated Radeon, refined Tiny met 5,986 of 6,000 deadlines. Inference p95 was 4.09 ms, with one call above 10 ms. Deadline counts include Windows wake-up time. The earlier preview met 11,984 of 12,000 deadlines across two runs. Model delay is the network's fixed audio delay.
+
+  On 80 held-out OpenAL scenes, mean speech SI-SDR was 15.18 dB for FastEnhancer-L OpenAL, 10.01 dB for refined Tiny and 9.53 dB for the preview. On the 16 rolling-chair scenes, refined Tiny gained 1.49 dB over the preview. Its output averaged 14.60 dB quieter during the pauses of 73 scenes with measurable microphone noise. On a separate 18-clip call check, the preview averaged 11.92 dB and the refined model averaged 11.15 dB.
   - **DPDFNet8 HR** (CPU, 14.2 MB): 50 ms model delay, heavier 8-block dual-path RNN model for tougher noise and reverb (0% GPU).
   - **Inworld Realtime** (Discrete GPU · DirectML FP16, 129.4 MB): 53 ms model delay, 58M-parameter FP16 streaming voice isolator running on your high-performance DirectML GPU (AMD/NVIDIA/Intel) with zero-copy GPU state buffers.
   Expand **Model & rendering device** to switch models, inspect the comparison table, or pick a specific DirectML GPU (`Auto` prefers the highest-VRAM discrete GPU; integrated GPUs under 4 GB VRAM are flagged as slow, and live inference overload raises an inline warning). The status line also reports live **Mic → post-processed** latency (`Local mic` or `Phone mic` + model lookahead + DSP wall time).

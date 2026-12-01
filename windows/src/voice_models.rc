@@ -1,2 +1,5 @@
 // Embed the checkpoint so the 0.2.7 updater can install the standard Windows package.
 OPENAL_TINY RCDATA "tiny_openal_first_pass.onnx"
+OPENAL_FE_CPU RCDATA "fastenhancer_openal.onnx"
+OPENAL_FE_DML RCDATA "fastenhancer_openal_dml.onnx"
+OPENAL_TINY_REFINED RCDATA "tiny_openal_refined.onnx"

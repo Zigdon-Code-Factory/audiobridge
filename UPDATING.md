@@ -14,7 +14,7 @@
   closes AudioBridge normally, replaces runtime files, and restarts it. Keep
   `audiobridge-updater.exe` next to `audiobridge.exe`; install the entire ZIP,
   not just the main executable. Use a user-writable application folder.
-- **Windows 0.2.7** can install 0.2.8 using **App updates**. **Windows 0.2.6 and earlier** require one manual ZIP installation because their updaters reject the model filenames introduced in 0.2.7. Close the app and extract the full Windows ZIP over the existing installation to retain settings and pairings.
+- **Windows 0.2.7 and 0.2.8** can install 0.2.9 using **App updates**. **Windows 0.2.6 and earlier** require one manual ZIP installation because their updaters reject the model filenames introduced in 0.2.7. Close the app and extract the full Windows ZIP over the existing installation to retain settings and pairings.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
   microphone driver, VB-CABLE, Windows defaults, or another device's permissions.
@@ -54,9 +54,9 @@ closing AudioBridge and confirming the update succeeded.
 
 ## Versioning and signing
 
-The public release is **0.2.8**, following the 0.2.0 overhaul. Intermediate local
-builds used `1.0.x` display names. Android 0.2.8 has
-`versionCode` **14**, higher than the previous build 13, so changing the display
+The public release is **0.2.9**, following the 0.2.0 overhaul. Intermediate local
+builds used `1.0.x` display names. Android 0.2.9 has
+`versionCode` **15**, higher than the previous build 14, so changing the display
 version does not require uninstalling or clearing app data. Future releases must
 increase both the semantic version and Android build number.
 

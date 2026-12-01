@@ -1,6 +1,12 @@
-# AudioBridge 0.2.8
+# AudioBridge 0.2.9
 
 Open **Audio Processing → Model & rendering device** on Windows to select a cleanup model and see its recommended processor.
+
+## New in 0.2.9
+
+- **FastEnhancer-L OpenAL (Fine-tune)** is the highest-scoring option for speech in the moving-room benchmark. Choose the Ryzen 7 9800X3D CPU. A separate DirectML export supports GPU offload.
+- **OpenAL Tiny (Refined)** gained 1.49 dB in speech SI-SDR on 16 held-out rolling-chair scenes over the 0.2.8 preview. Pauses averaged 14.60 dB quieter across 73 scenes with measurable mic noise. The preview scored 0.76 dB higher on a separate 18-clip call check and remains available. Select the integrated Radeon to keep the discrete GPU free, or choose the CPU.
+- The rendering-device menu marks the recommended runner for each new model. Existing model and device selections carry over when updating. Android build 15 accompanies the Windows release.
 
 ## New in 0.2.8
 
@@ -120,7 +126,7 @@ Open **Audio Processing → Model & rendering device** on Windows to select a cl
   user-writable folder and run `audiobridge.exe`. Keep its updater, runtime DLLs
   and `voice-models` folder together. WebView2 is required.
 - **Android:** install `AudioBridge-Android.apk` over the existing app; no uninstall
-  is needed. Android 0.2.8 build 14 upgrades build 13.
+  is needed. Android 0.2.9 build 15 upgrades build 14.
   This sideload build retains the existing signing identity.
 - **Upgrading Windows from 0.2.6 or earlier** requires one manual ZIP installation because those updaters reject the new model filenames. Close AudioBridge, then extract the entire Windows ZIP over your current application folder to keep your settings and pairings. Android can use its in-app updater.
 - A calling-app microphone still needs a working VB-CABLE or AudioBridge virtual

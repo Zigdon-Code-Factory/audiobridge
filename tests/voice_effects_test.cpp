@@ -69,6 +69,8 @@ int main(int argc,char** argv) {
     std::vector<int> modelsToTest = {VoiceSettings::ModelDeepFilterNet3, VoiceSettings::ModelFastEnhancerL, VoiceSettings::ModelDpdfNet8};
     modelsToTest.push_back(VoiceSettings::ModelFastEnhancerV5);
     modelsToTest.push_back(VoiceSettings::ModelOpenAlTiny);
+    modelsToTest.push_back(VoiceSettings::ModelFastEnhancerOpenAl);
+    modelsToTest.push_back(VoiceSettings::ModelOpenAlTinyRefined);
     if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx"))
         modelsToTest.push_back(VoiceSettings::ModelInworldGpu);
     for (int model : modelsToTest) {
@@ -119,7 +121,9 @@ int main(int argc,char** argv) {
     // that waveform/state ordering and delay compensation agree across exports.
     for (const auto& entry : {std::pair{VoiceSettings::ModelFastEnhancerV5, VoiceSettings::ModelFastEnhancerV5Gpu},
                               std::pair{VoiceSettings::ModelGarbleV6, VoiceSettings::ModelGarbleV6Gpu},
-                              std::pair{VoiceSettings::ModelOpenAlTiny, VoiceSettings::ModelOpenAlTinyGpu}}) {
+                              std::pair{VoiceSettings::ModelOpenAlTiny, VoiceSettings::ModelOpenAlTinyGpu},
+                              std::pair{VoiceSettings::ModelFastEnhancerOpenAl, VoiceSettings::ModelFastEnhancerOpenAlGpu},
+                              std::pair{VoiceSettings::ModelOpenAlTinyRefined, VoiceSettings::ModelOpenAlTinyRefinedGpu}}) {
         VoiceSettings cpu = bypass; cpu.noise = true; cpu.model = entry.first;
         const auto reference = dsp.render(voiceClip, cpu);
         assert(dsp.activeGpuDevice() == -1 && reference.size() == voiceClip.size() && rms(reference) > .001f);
@@ -132,7 +136,9 @@ int main(int argc,char** argv) {
             std::vector<float> difference(restored.size());
             for (size_t i = 0; i < restored.size(); ++i)
                 difference[i] = restored[i] - reference[i];
-            const float tolerance = entry.first == VoiceSettings::ModelFastEnhancerV5 ? .01f : .0001f;
+            const bool usesDmlStft = entry.first == VoiceSettings::ModelFastEnhancerV5 ||
+                                     entry.first == VoiceSettings::ModelFastEnhancerOpenAl;
+            const float tolerance = usesDmlStft ? .01f : .0001f;
             assert(rms(difference) < tolerance * rms(reference));
             assert(VoiceSettings::parse(gpu.serialize()) == gpu);
         }
