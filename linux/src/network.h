@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <condition_variable>
+#include <deque>
 #include "secure_server.h"
 
 struct PacketHeader {
@@ -33,6 +34,8 @@ enum PacketType : uint8_t {
     PACKET_MEDIA_INFO = 0x05,
     PACKET_PING = 0x06,
     PACKET_PONG = 0x07,
+    PACKET_SETTINGS = 0x08,
+    PACKET_AUDIO_PCM = 0x09,
 };
 
 enum ControlCmd : uint8_t {
@@ -50,6 +53,7 @@ struct ApprovedPeer {
     std::string clientName;
     int64_t lastConnected;
     std::string pskHex; // v2: plus 64 hex digits; old exposed keys are rejected
+    bool admin = false;
 };
 
 class Network {
@@ -92,14 +96,17 @@ public:
     void rejectPeer(const std::string& clientId);
 
     std::map<std::string, ApprovedPeer> getApprovedPeers() const;
-    void revokePeer(const std::string& clientId);
+    bool revokePeer(const std::string& clientId);
+    bool setPeerAdmin(const std::string& id, bool admin);
+    void processControls(const std::function<std::string(const RemoteControl::Request&)>& apply);
+    void sendControlState(const std::string& json) { if (sessions_) sessions_->controlState(json); }
     std::string getPeerName(const std::string& clientId) const;
 
     bool isConnected() const { return getClientCount() > 0; }
     bool isPaused() const { return sessions_ && sessions_->allPaused(); }
 
     bool isDtlsActive() const { return isConnected(); }
-    bool isVoiceQosActive() const { return false; }
+    bool isVoiceQosActive() const { return voiceQos_ && isConnected(); }
     void sendAudioPcm(const int16_t* pcmStereo, int frameCount);
     void sendPing();
     double getClientRtt() const;
@@ -121,7 +128,7 @@ private:
     std::string getPeerPsk(const std::string& clientId) const;
     void setPeerPsk(const std::string& clientId, const std::string& pskHex);
     void loadApprovedPeers();
-    void saveApprovedPeers(); // Caller holds peersMutex_.
+    bool saveApprovedPeers(); // Caller holds peersMutex_.
     bool isPeerApproved(const std::string& clientId) const;
     void touchPeer(const std::string& clientId, const std::string& clientName);
     std::string getPeersFilePath() const;
@@ -150,4 +157,7 @@ private:
     MediaInfoRequestCallback onMediaInfoRequest_;
     std::map<std::string, ApprovedPeer> approvedPeers_;
     mutable std::mutex peersMutex_;
+    std::mutex controlsMutex_;
+    std::deque<SecureServer::Event> controls_;
+    bool voiceQos_ = false;
 };

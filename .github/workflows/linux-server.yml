@@ -1,0 +1,85 @@
+name: Linux streaming server
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "linux/**"
+      - "common/**"
+      - "windows/**"
+      - "tests/**"
+      - "flutter_app/linux/native/**"
+      - ".github/workflows/linux-server.yml"
+
+jobs:
+  linux-server:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: ubuntu-24.04
+            image: ubuntu:24.04
+            package_manager: apt
+          - distro: debian-12
+            image: debian:12
+            package_manager: apt
+          - distro: arch
+            image: archlinux:base-devel
+            package_manager: pacman
+    container:
+      image: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install dependencies (Debian / Ubuntu)
+        if: matrix.package_manager == 'apt'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 nodejs \
+            libpulse-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev \
+            pulseaudio pulseaudio-utils xvfb xauth passwd util-linux dbus-daemon
+      - name: Install dependencies (Arch)
+        if: matrix.package_manager == 'pacman'
+        run: |
+          pacman -Syu --noconfirm --needed ca-certificates git base-devel cmake ninja pkgconf python nodejs \
+            libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib pulseaudio xorg-server-xvfb xorg-xauth mesa dbus
+      - uses: actions/checkout@v4
+      - name: Build server and baseline tests
+        run: |
+          cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build linux/build --parallel 2
+          ctest --test-dir linux/build --output-on-failure
+      - name: Virtual audio routes and actual GTK server/receiver
+        run: |
+          useradd -m ab-test
+          wrapper=flutter_app/linux/native/tests/run_virtual_audio_test.sh
+          runuser -u ab-test -- bash "$wrapper" -- linux/build/linux_audio_routing_test
+          runuser -u ab-test -- bash "$wrapper" -- xvfb-run -a linux/build/audiobridge-server --smoke-test
+          runuser -u ab-test -- bash "$wrapper" -- bash linux/tests/run_server_receiver_e2e.sh \
+            linux/build/audiobridge-server linux/build/linux_server_receiver_test
+      - name: Isolated PipeWire audio routing
+        if: matrix.distro == 'debian-12'
+        run: |
+          apt-get install -y --no-install-recommends pipewire pipewire-pulse wireplumber
+          runuser -u ab-test -- bash flutter_app/linux/native/tests/run_pipewire_audio_test.sh linux/build/linux_audio_routing_test
+      - name: Install, launch and verify release archive
+        run: |
+          cmake --install linux/build --prefix "$PWD/linux/build/package/bundle" --component AudioBridgeRuntime
+          ldd linux/build/package/bundle/audiobridge-server | tee /tmp/server-deps
+          ! grep -q 'not found' /tmp/server-deps
+          runuser -u ab-test -- bash flutter_app/linux/native/tests/run_virtual_audio_test.sh -- \
+            xvfb-run -a linux/build/package/bundle/audiobridge-server --smoke-test
+          name=audiobridge-server-${{ matrix.distro }}-x64.tar.gz
+          tar -C linux/build/package -czf "linux/build/$name" bundle
+          linux/build/linux_update_test "linux/build/$name"
+          (cd linux/build && sha256sum "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audiobridge-server-${{ matrix.distro }}-x64
+          path: |
+            linux/build/audiobridge-server-${{ matrix.distro }}-x64.tar.gz
+            linux/build/audiobridge-server-${{ matrix.distro }}-x64.tar.gz.sha256

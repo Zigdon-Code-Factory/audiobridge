@@ -4,7 +4,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../windows/src/gui_html.h'), 'utf8');
-const html = [...source.matchAll(/R"html\(([\s\S]*?)\)html"/g)].map(m => m[1]).join('');
+const html = process.env.AUDIOBRIDGE_LINUX_UI_BIN
+    ? require('node:child_process').execFileSync(process.env.AUDIOBRIDGE_LINUX_UI_BIN, {encoding: 'utf8'})
+    : [...source.matchAll(/R"html\(([\s\S]*?)\)html"/g)].map(m => m[1]).join('');
+if (process.env.AUDIOBRIDGE_LINUX_UI_BIN) {
+    assert(html.includes('Linux desktop'));
+    assert(html.includes('AudioBridge virtual microphone available'));
+    assert(html.includes('CUDA or ROCm/MIGraphX'));
+    assert(!html.includes('Windows Firewall'));
+    assert(!html.includes('onnxruntime.dll'));
+    assert(!html.includes('Install VB-CABLE'));
+}
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const elements = new Map();
 function element(id) {

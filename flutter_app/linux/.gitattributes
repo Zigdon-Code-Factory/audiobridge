@@ -1,0 +1,2 @@
+# Keep test scripts runnable on Linux even in a Windows checkout.
+*.sh text eol=lf

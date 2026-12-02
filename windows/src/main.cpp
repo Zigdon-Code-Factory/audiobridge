@@ -229,7 +229,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
 
-    gui.addLogMessage("AudioBridge Server v0.2.9 starting...");
+    gui.addLogMessage("AudioBridge Server v0.3.0 starting...");
 
     // Load saved settings
     AppSettings settings = loadSettings();

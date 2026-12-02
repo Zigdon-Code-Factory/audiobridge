@@ -29,13 +29,15 @@ void main() {
   });
   test('Server history round-trips identity and pairing key', () {
     final server = ServerInfo(name: 'PC', macAddress: 'aa:bb:cc:dd:ee:ff',
-        lastIp: '192.168.1.5', lastConnected: DateTime.utc(2026, 9, 7),
+        lastIp: '192.168.1.5', port: 4120, lastConnected: DateTime.utc(2026, 9, 7),
         pskHex: '0123456789abcdef', active: true, macVerified: true);
     final restored = ServerInfo.fromJson(server.toJson());
     expect(restored.toJson(), server.toJson());
     expect(restored.active, isFalse);
     expect(restored.macVerified, isFalse);
     expect(ServerInfo.fromJson({}).pskHex, isEmpty);
+    expect(ServerInfo.fromJson({}).port, 4012);
+    expect(ServerInfo.fromJson({'port': 0}).port, 4012);
   });
   testWidgets('Handles native stream config, frame size, and pair pending callbacks cleanly', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

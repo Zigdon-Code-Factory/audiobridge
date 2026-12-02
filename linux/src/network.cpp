@@ -1,9 +1,11 @@
 #include "network.h"
 #include "secure_pairing.h"
+#include "linux_platform.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <ctime>
 #include <sys/ioctl.h>
@@ -21,7 +23,7 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
     loadApprovedPeers();
 
     // Discovery socket (port 4011)
-    discoverySocket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    discoverySocket_ = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
     if (discoverySocket_ < 0) {
         printf("Failed to create discovery socket\n");
         return false;
@@ -35,7 +37,8 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
     sockaddr_in bindAddr{};
     bindAddr.sin_family = AF_INET;
     bindAddr.sin_port = htons(discoveryPort);
-    bindAddr.sin_addr.s_addr = INADDR_ANY;
+    // Ephemeral-port fixtures are loopback-only, never advertise on the LAN.
+    bindAddr.sin_addr.s_addr = discoveryPort==0&&streamPort==0 ? htonl(INADDR_LOOPBACK) : htonl(INADDR_ANY);
 
     if (bind(discoverySocket_, (sockaddr*)&bindAddr, sizeof(bindAddr)) < 0) {
         printf("Failed to bind discovery socket on port 4011\n");
@@ -43,13 +46,13 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
     }
 
     // Stream socket (port 4012)
-    streamSocket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    streamSocket_ = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
     if (streamSocket_ < 0) {
         printf("Failed to create stream socket\n");
         return false;
     }
 
-    setsockopt(streamSocket_, SOL_SOCKET, SO_REUSEADDR, &reuseAddr, sizeof(reuseAddr));
+    // Only one server may own the stream port; UDP has no TIME_WAIT.
 
     bindAddr.sin_port = htons(streamPort);
     if (bind(streamSocket_, (sockaddr*)&bindAddr, sizeof(bindAddr)) < 0) {
@@ -64,15 +67,26 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
     // Set receive timeout
     timeval timeout{0, 100000}; // 100ms
     setsockopt(streamSocket_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(streamSocket_, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    int sockBufBytes = 262144;
+    setsockopt(streamSocket_, SOL_SOCKET, SO_SNDBUF, &sockBufBytes, sizeof(sockBufBytes));
+    setsockopt(streamSocket_, SOL_SOCKET, SO_RCVBUF, &sockBufBytes, sizeof(sockBufBytes));
+    const int tos = 0xb8; // DSCP EF, mapped to WMM voice by capable networks.
+    voiceQos_ = setsockopt(streamSocket_, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) == 0;
 
     sessions_ = std::make_unique<SecureServer>(streamSocket_, [this](const std::string& id) {
         return isPeerApproved(id) ? getPeerPsk(id) : "";
+    });
+    sessions_->enableControls([this](const std::string& id, const std::string& key) {
+        std::lock_guard<std::mutex> lock(peersMutex_);
+        const auto found = approvedPeers_.find(id);
+        return found != approvedPeers_.end() && found->second.pskHex == key && found->second.admin;
     });
     running_ = true;
     discoveryThread_ = std::thread(&Network::discoveryThread, this);
     streamThread_ = std::thread(&Network::streamThread, this);
 
-    printf("Listening: discovery on :4011, stream on :4012\n");
+    printf("Listening: discovery port %u, stream port %u\n", unsigned(discoveryPort), unsigned(streamPort_));
     printf("Server MAC: %s\n", macAddress_.c_str());
     {
         std::lock_guard<std::mutex> lock(peersMutex_);
@@ -86,6 +100,7 @@ void Network::shutdown() {
     if (discoveryThread_.joinable()) discoveryThread_.join();
     if (streamThread_.joinable()) streamThread_.join();
     if (sessions_) sessions_->close();
+    { std::lock_guard<std::mutex> lock(controlsMutex_); controls_.clear(); }
     if (discoverySocket_ >= 0) { close(discoverySocket_); discoverySocket_ = -1; }
     if (streamSocket_ >= 0) { close(streamSocket_); streamSocket_ = -1; }
 }
@@ -159,17 +174,7 @@ std::string Network::getMacAddress() {
 // --- Peer Persistence ---
 
 std::string Network::getPeersFilePath() const {
-    // Store next to the executable
-    char exePath[4096];
-    ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
-    if (len <= 0) return "approved_peers.txt";
-    exePath[len] = '\0';
-    std::string path(exePath);
-    size_t lastSlash = path.find_last_of('/');
-    if (lastSlash != std::string::npos) {
-        path = path.substr(0, lastSlash + 1);
-    }
-    return path + "approved_peers.txt";
+    return LinuxPlatform::dataDir() + "/approved_peers.txt";
 }
 
 void Network::loadApprovedPeers() {
@@ -178,7 +183,17 @@ void Network::loadApprovedPeers() {
 
     std::string filePath = getPeersFilePath();
     std::ifstream file(filePath);
-    if (!file.is_open()) return;
+    if (!file.is_open()) {
+        const auto legacy = LinuxPlatform::exeDir()+"approved_peers.txt";
+        if (legacy != filePath && !std::filesystem::exists(filePath)) {
+            std::ifstream old(legacy);
+            if(old) {
+                std::ostringstream bytes; bytes<<old.rdbuf();
+                if(LinuxPlatform::atomicWrite(filePath,bytes.str()))file.open(filePath);
+            }
+        }
+        if(!file.is_open())return;
+    }
 
     std::string line;
     int64_t now = std::time(nullptr);
@@ -193,7 +208,9 @@ void Network::loadApprovedPeers() {
         if (!std::getline(iss, id, '|')) continue;
         if (!std::getline(iss, name, '|')) continue;
         if (!std::getline(iss, tsStr, '|')) continue;
-        std::getline(iss, pskHex, '|'); // Optional 4th field
+        std::getline(iss, pskHex, '|');
+        std::string role;
+        std::getline(iss, role, '|');
 
         if (!SecurePairing::validStoredKey(pskHex)) continue;
         int64_t ts = 0;
@@ -206,6 +223,7 @@ void Network::loadApprovedPeers() {
         peer.clientName = name;
         peer.lastConnected = ts;
         peer.pskHex = pskHex;
+        peer.admin = RemoteControl::storedAdmin(role);
         approvedPeers_[id] = peer;
         loaded++;
     }
@@ -220,17 +238,14 @@ void Network::loadApprovedPeers() {
     }
 }
 
-void Network::saveApprovedPeers() {
-    std::string filePath = getPeersFilePath();
-    std::ofstream file(filePath, std::ios::trunc);
-    if (!file.is_open()) return;
-
+bool Network::saveApprovedPeers() {
+    std::ostringstream file;
     file << "# AudioBridge approved peers\n";
-    file << "# Format: clientId|clientName|lastConnected(unix)|psk_hex\n";
-    for (const auto& [id, peer] : approvedPeers_) {
+    file << "# Format: clientId|clientName|lastConnected(unix)|psk_hex|role\n";
+    for (const auto& [id, peer] : approvedPeers_)
         file << peer.clientId << "|" << peer.clientName << "|" << peer.lastConnected
-             << "|" << peer.pskHex << "\n";
-    }
+             << "|" << peer.pskHex << "|" << (peer.admin ? "admin" : "reader") << "\n";
+    return LinuxPlatform::atomicWrite(getPeersFilePath(), file.str());
 }
 
 bool Network::isPeerApproved(const std::string& clientId) const {
@@ -277,6 +292,7 @@ void Network::setPeerPsk(const std::string& clientId, const std::string& pskHex)
     std::lock_guard<std::mutex> lock(peersMutex_);
     auto it = approvedPeers_.find(clientId);
     if (it != approvedPeers_.end()) {
+        if (it->second.pskHex != pskHex) it->second.admin = false;
         it->second.pskHex = pskHex;
         saveApprovedPeers();
     }
@@ -288,3 +304,27 @@ std::map<std::string, ApprovedPeer> Network::getApprovedPeers() const {
 }
 
 #include "network_sessions.inc"
+
+bool Network::setPeerAdmin(const std::string& id, bool admin) {
+    const auto persist = [&]() {
+        std::lock_guard<std::mutex> lock(peersMutex_);
+        auto found = approvedPeers_.find(id);
+        if (found == approvedPeers_.end() || !SecurePairing::validStoredKey(found->second.pskHex)) return false;
+        const bool previous = found->second.admin;
+        found->second.admin = admin;
+        if (saveApprovedPeers()) return true;
+        found->second.admin = previous;
+        return false;
+    };
+    return sessions_ ? sessions_->changePermissions(id, persist) : persist();
+}
+
+void Network::processControls(const std::function<std::string(const RemoteControl::Request&)>& apply) {
+    std::deque<SecureServer::Event> requests;
+    {
+        std::lock_guard<std::mutex> lock(controlsMutex_);
+        requests.swap(controls_);
+    }
+    for (const auto& event : requests)
+        if (sessions_) sessions_->applyControl(event, apply);
+}

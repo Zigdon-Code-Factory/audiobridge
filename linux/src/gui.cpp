@@ -1,6 +1,10 @@
 #include "gui.h"
 #include "gui_html.h"
 #include "network.h"
+#include "app_updater.h"
+#include "linux_platform.h"
+#include <gio/gio.h>
+#include <json-glib/json-glib.h>
 
 #include <sstream>
 #include <ctime>
@@ -9,41 +13,12 @@
 
 #ifdef _WIN32
 #include <Windows.h>
+#include <shellapi.h>
 #endif
 
 // ---- Helpers ----
 
-std::string ServerGui::wideToUtf8(const std::wstring& ws) {
-    if (ws.empty()) return "";
-#ifdef _WIN32
-    int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(len, 0);
-    WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), &s[0], len, nullptr, nullptr);
-    return s;
-#else
-    // Linux: wstring is UTF-32, convert via simple loop
-    std::string s;
-    s.reserve(ws.size() * 4);
-    for (wchar_t wc : ws) {
-        if (wc < 0x80) {
-            s += (char)wc;
-        } else if (wc < 0x800) {
-            s += (char)(0xC0 | (wc >> 6));
-            s += (char)(0x80 | (wc & 0x3F));
-        } else if (wc < 0x10000) {
-            s += (char)(0xE0 | (wc >> 12));
-            s += (char)(0x80 | ((wc >> 6) & 0x3F));
-            s += (char)(0x80 | (wc & 0x3F));
-        } else {
-            s += (char)(0xF0 | (wc >> 18));
-            s += (char)(0x80 | ((wc >> 12) & 0x3F));
-            s += (char)(0x80 | ((wc >> 6) & 0x3F));
-            s += (char)(0x80 | (wc & 0x3F));
-        }
-    }
-    return s;
-#endif
-}
+std::string ServerGui::wideToUtf8(const std::wstring& ws) { return LinuxPlatform::utf8(ws); }
 
 std::string ServerGui::escapeJson(const std::string& s) {
     std::string out;
@@ -70,37 +45,31 @@ std::string ServerGui::escapeJson(const std::string& s) {
 
 // Parse first integer from JSON array like "[15]"
 static int parseFirstInt(const std::string& args) {
-    // Find first digit or minus
-    for (size_t i = 0; i < args.size(); i++) {
-        if (args[i] == '-' || (args[i] >= '0' && args[i] <= '9')) {
-            return std::atoi(args.c_str() + i);
-        }
-    }
-    return 0;
+    g_autoptr(JsonParser) p=json_parser_new();
+    if(!json_parser_load_from_data(p,args.c_str(),args.size(),nullptr))return -1;
+    auto* root=json_parser_get_root(p);
+    if(!JSON_NODE_HOLDS_ARRAY(root))return -1;
+    auto* array=json_node_get_array(root);
+    if(!json_array_get_length(array))return -1;
+    auto* node=json_array_get_element(array,0);
+    return JSON_NODE_HOLDS_VALUE(node)?static_cast<int>(json_node_get_int(node)):-1;
 }
-
-// Parse first string from JSON array like '["value"]'
 static std::string parseFirstString(const std::string& args) {
-    auto start = args.find('"');
-    if (start == std::string::npos) return "";
-    start++;
-    std::string result;
-    for (size_t i = start; i < args.size(); i++) {
-        if (args[i] == '"') break;
-        if (args[i] == '\\' && i + 1 < args.size()) {
-            i++;
-            result += args[i];
-        } else {
-            result += args[i];
-        }
-    }
-    return result;
+    g_autoptr(JsonParser) p=json_parser_new();
+    if(!json_parser_load_from_data(p,args.c_str(),args.size(),nullptr))return {};
+    auto* root=json_parser_get_root(p);
+    if(!JSON_NODE_HOLDS_ARRAY(root))return {};
+    auto* array=json_node_get_array(root);
+    if(!json_array_get_length(array))return {};
+    auto* node=json_array_get_element(array,0);
+    if(!JSON_NODE_HOLDS_VALUE(node)||json_node_get_value_type(node)!=G_TYPE_STRING)return {};
+    auto* text=json_node_get_string(node);return text?text:"";
 }
 
 // ---- Constructor / Destructor ----
 
 ServerGui::ServerGui() {}
-ServerGui::~ServerGui() {}
+ServerGui::~ServerGui() { updater_.reset(); }
 
 // ---- Initialize ----
 
@@ -120,10 +89,14 @@ bool ServerGui::initialize(const std::string& title) {
     }
 
     webview_->set_title("AudioBridge -- " + title);
-    webview_->set_size(720, 900, WEBVIEW_HINT_NONE);
+    webview_->set_size(1120, 860, WEBVIEW_HINT_NONE);
+    webview_->set_size(640, 600, WEBVIEW_HINT_MIN);
 
+    updater_ = std::make_unique<AppUpdater>([this] {
+        webview_->dispatch([this] { webview_->terminate(); });
+    });
     setupBindings();
-    webview_->set_html(gui_html::HTML_CONTENT);
+    webview_->set_html(gui_html::linuxHtml());
 
     return true;
 }
@@ -133,10 +106,45 @@ bool ServerGui::initialize(const std::string& title) {
 void ServerGui::run() {
     if (webview_) webview_->run();
 }
+void ServerGui::runForTest(unsigned milliseconds) {
+    if(!webview_)return;
+    guint source=g_timeout_add(milliseconds,[](gpointer data)->gboolean {
+        auto* self=static_cast<ServerGui*>(data);
+        self->webview_->terminate();
+        return G_SOURCE_REMOVE;
+    },this);
+    run();
+    if(g_main_context_find_source_by_id(nullptr,source))g_source_remove(source);
+}
 
 // ---- Bindings ----
 
 void ServerGui::setupBindings() {
+    webview_->bind("_checkForUpdates", [this](const std::string&) -> std::string {
+        updater_->check();
+        return "{}";
+    });
+    webview_->bind("_installUpdate", [this](const std::string&) -> std::string {
+        updater_->install();
+        return "{}";
+    });
+    webview_->bind("_setPeerRole", [this](const std::string& args) -> std::string {
+        const auto input = parseFirstString(args);
+        if (input.size() < 3 || (input[0] != '0' && input[0] != '1') || input[1] != ':') return "{\"applied\":false}";
+        const bool ok = onPeerRole_ && onPeerRole_(input.substr(2), input[0] == '1');
+        return ok ? "{\"applied\":true}" : "{\"applied\":false}";
+    });
+    webview_->bind("_voiceSettings", [this](const std::string& args) -> std::string {
+        if (onVoiceChange_) onVoiceChange_(parseFirstString(args));
+        return "{}";
+    });
+    webview_->bind("_voiceRecord", [this](const std::string& args) -> std::string {
+        if (onVoiceRecord_) onVoiceRecord_(parseFirstInt(args) != 0);
+        return "{}";
+    });
+    webview_->bind("_voiceClip", [this](const std::string& args) -> std::string {
+        return onVoiceClip_ ? onVoiceClip_(parseFirstInt(args) != 0) : "null";
+    });
     // _tick: called every 50ms by JS setInterval
     webview_->bind("_tick", [this](const std::string& /*args*/) -> std::string {
         if (onTick_) onTick_();
@@ -147,9 +155,27 @@ void ServerGui::setupBindings() {
     webview_->bind("_setJitter", [this](const std::string& args) -> std::string {
         int ms = parseFirstInt(args);
         if (ms < 0) ms = 0;
-        if (ms > 50) ms = 50;
+        if (ms > 150) ms = 150;
         jitterBufferMs_ = ms;
         if (onJitterChange_) onJitterChange_(ms);
+        return "{}";
+    });
+
+    // _setFrameSize: user changed frame size select (2 => 2.5ms = 120 samples, 5, 10, 20)
+    webview_->bind("_setFrameSize", [this](const std::string& args) -> std::string {
+        int ms = parseFirstInt(args);
+        if (ms != 2 && ms != 5 && ms != 10 && ms != 20) ms = 2;
+        frameSizeMs_ = ms;
+        if (onFrameSizeChange_) onFrameSizeChange_(ms);
+        return "{}";
+    });
+
+    // _setCodec: user changed streaming codec ("pcm" or "opus")
+    webview_->bind("_setCodec", [this](const std::string& args) -> std::string {
+        std::string mode = parseFirstString(args);
+        bool raw = (mode != "opus");
+        rawPcm_ = raw;
+        if (onCodecChange_) onCodecChange_(raw);
         return "{}";
     });
 
@@ -176,13 +202,33 @@ void ServerGui::setupBindings() {
     // _revokePeer: user clicked revoke on a paired device
     webview_->bind("_revokePeer", [this](const std::string& args) -> std::string {
         std::string clientId = parseFirstString(args);
-        if (!clientId.empty() && onRevoke_) {
-            onRevoke_(clientId);
-        }
-        return "{}";
+        const bool applied = !clientId.empty() && onRevoke_ && onRevoke_(clientId);
+        return applied ? "{\"applied\":true}" : "{\"applied\":false}";
     });
 
-    // _selectDevice: user changed input device dropdown
+    webview_->bind("_setLocalMic", [this](const std::string& args) -> std::string {
+        const std::string error = onLocalMic_ ? onLocalMic_(parseFirstString(args), false) : "Unavailable";
+        return error.empty() ? R"({"applied":true})" : R"({"applied":false,"error":")" + escapeJson(error) + "\"}";
+    });
+    webview_->bind("_selectLocalMic", [this](const std::string& args) -> std::string {
+        const std::string error = onLocalMic_ ? onLocalMic_(parseFirstString(args), true) : "Unavailable";
+        return error.empty() ? R"({"applied":true})" : R"({"applied":false,"error":")" + escapeJson(error) + "\"}";
+    });
+
+    // _setCaptureMode: user changed capture mode dropdown
+    webview_->bind("_setCaptureMode", [this](const std::string& args) -> std::string {
+        std::string mode = parseFirstString(args);
+        bool loopback = (mode != "recording");
+        const bool applied = onCaptureMode_ && onCaptureMode_(loopback);
+        return applied ? "{\"applied\":true}" : "{\"applied\":false}";
+    });
+
+    webview_->bind("_openCableSetup", [](const std::string&) -> std::string {
+        const bool ok=g_app_info_launch_default_for_uri("https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/linux/README.md",nullptr,nullptr);
+        return ok?"{\"applied\":true}":"{\"applied\":false}";
+    });
+
+    // _selectDevice: user changed sending device dropdown
     webview_->bind("_selectDevice", [this](const std::string& args) -> std::string {
         int index = parseFirstInt(args);
         std::wstring deviceId;
@@ -190,15 +236,14 @@ void ServerGui::setupBindings() {
             std::lock_guard<std::mutex> lock(dataMutex_);
             if (index == 0) {
                 deviceId = L"";  // default device
-            } else if (index - 1 < (int)audioDevices_.size()) {
+            } else if (index > 0 && index - 1 < (int)audioDevices_.size()) {
                 deviceId = audioDevices_[index - 1].id;
-            }
+            } else return "{\"applied\":false}";
         }
-        if (onDeviceChange_) onDeviceChange_(deviceId);
-        return "{}";
+        return onDeviceChange_&&onDeviceChange_(deviceId)?"{\"applied\":true}":"{\"applied\":false}";
     });
 
-    // _selectOutDevice: user changed output device dropdown
+    // _selectOutDevice: user changed receiving device dropdown
     webview_->bind("_selectOutDevice", [this](const std::string& args) -> std::string {
         int index = parseFirstInt(args);
         std::wstring deviceId;
@@ -206,12 +251,11 @@ void ServerGui::setupBindings() {
             std::lock_guard<std::mutex> lock(dataMutex_);
             if (index == 0) {
                 deviceId = L"";
-            } else if (index - 1 < (int)outAudioDevices_.size()) {
+            } else if (index > 0 && index - 1 < (int)outAudioDevices_.size()) {
                 deviceId = outAudioDevices_[index - 1].id;
-            }
+            } else return "{\"applied\":false}";
         }
-        if (onOutDeviceChange_) onOutDeviceChange_(deviceId);
-        return "{}";
+        return onOutDeviceChange_&&onOutDeviceChange_(deviceId)?"{\"applied\":true}":"{\"applied\":false}";
     });
 }
 
@@ -249,6 +293,8 @@ std::string ServerGui::buildStateJson() {
     std::string s;
     s.reserve(2048);
     s += "{";
+    s += "\"update\":" + updater_->stateJson() + ",";
+    s += "\"voice\":" + stats_.voiceJson + ",";
     s += "\"connected\":" + std::string(stats_.connected ? "true" : "false") + ",";
     s += "\"micOwner\":\"" + escapeJson(stats_.micOwner) + "\",";
     s += "\"clientCount\":" + std::to_string(stats_.clientCount) + ",";
@@ -259,11 +305,32 @@ std::string ServerGui::buildStateJson() {
     s += "\"bytesSent\":" + std::to_string(stats_.bytesSent) + ",";
     s += "\"kbps\":" + jsonFloat(stats_.kbps) + ",";
     s += "\"peakLevel\":" + jsonFloat(stats_.peakLevel) + ",";
+    s += "\"micPeakLevel\":" + jsonFloat(stats_.micPeakLevel) + ",";
+    s += "\"encrypted\":" + std::string(stats_.encrypted ? "true" : "false") + ",";
+    s += "\"rawPcm\":" + std::string(stats_.rawPcm ? "true" : "false") + ",";
+    s += "\"voiceQos\":" + std::string(stats_.voiceQos ? "true" : "false") + ",";
+    s += "\"kernelTap\":" + std::string(stats_.kernelTap ? "true" : "false") + ",";
+    s += "\"captureReady\":" + std::string(stats_.captureReady ? "true" : "false") + ",";
+    s += "\"outputReady\":" + std::string(stats_.outputReady ? "true" : "false") + ",";
+    s += "\"localMic\":" + std::string(stats_.localMic ? "true" : "false") + ",";
+    s += "\"localMicEnabled\":" + std::string(stats_.localMicEnabled ? "true" : "false") + ",";
+    s += "\"localMicId\":\"" + escapeJson(wideToUtf8(stats_.localMicId)) + "\",";
+    s += "\"localMicName\":\"" + escapeJson(stats_.localMicName) + "\",";
+    s += "\"localMicError\":\"" + escapeJson(stats_.localMicError) + "\",";
+    s += "\"localInputs\":[";
+    for (const auto& entry : stats_.localInputs) {
+        if (s.back() != '[') s += ",";
+        s += "[\"" + escapeJson(wideToUtf8(entry.first)) + "\",\"" + escapeJson(wideToUtf8(entry.second)) + "\"]";
+    }
+    s += "],";
+    s += "\"captureMode\":\"" + std::string(stats_.captureLoopback ? "loopback" : "recording") + "\",";
     s += "\"jitterBufferMs\":" + std::to_string(stats_.jitterBufferMs) + ",";
+    s += "\"frameSizeMs\":" + std::to_string(stats_.frameSizeMs) + ",";
     s += "\"sequenceNum\":" + std::to_string(stats_.sequenceNum) + ",";
     s += "\"uptimeSeconds\":" + jsonFloat(stats_.uptimeSeconds) + ",";
     s += "\"serverName\":\"" + escapeJson(stats_.serverName) + "\",";
     s += "\"serverMac\":\"" + escapeJson(stats_.serverMac) + "\",";
+    s += "\"clientRttMs\":" + jsonFloat(stats_.clientRttMs) + ",";
 
     // Pair request
     s += "\"pairRequest\":{";
@@ -280,7 +347,8 @@ std::string ServerGui::buildStateJson() {
         int64_t ts = (i < peerTimestamps_.size()) ? peerTimestamps_[i] : 0;
         s += "{\"id\":\"" + escapeJson(approvedPeers_[i].first) + "\",";
         s += "\"name\":\"" + escapeJson(approvedPeers_[i].second) + "\",";
-        s += "\"lastConnected\":" + std::to_string(ts) + "}";
+        s += "\"lastConnected\":" + std::to_string(ts) + ",\"role\":\"" +
+            (peerAdmins_[i] ? "admin" : "reader") + "\"}";
     }
     s += "],";
 
@@ -296,6 +364,8 @@ std::string ServerGui::buildStateJson() {
     bool devChanged = devicesChanged_;
     if (devicesChanged_) devicesChanged_ = false;
     s += "\"devicesChanged\":" + std::string(devChanged ? "true" : "false") + ",";
+    s += "\"defaultDeviceName\":\"" + escapeJson(defaultDeviceName_) + "\",";
+    s += "\"defaultOutDeviceName\":\"" + escapeJson(defaultOutDeviceName_) + "\",";
     s += "\"devices\":[";
     for (size_t i = 0; i < audioDevices_.size(); i++) {
         if (i > 0) s += ",";
@@ -328,10 +398,71 @@ void ServerGui::updateApprovedPeers(const std::map<std::string, ApprovedPeer>& p
     std::lock_guard<std::mutex> lock(dataMutex_);
     approvedPeers_.clear();
     peerTimestamps_.clear();
+    peerAdmins_.clear();
     for (const auto& [id, peer] : peers) {
         approvedPeers_.push_back({peer.clientId, peer.clientName});
         peerTimestamps_.push_back(peer.lastConnected);
+        peerAdmins_.push_back(peer.admin);
     }
+}
+
+std::string ServerGui::remoteDevicesJson() const {
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    auto names = [&](const std::vector<DeviceEntry>& devices) {
+        std::string json = "[\"System default\"";
+        for (size_t index = 0; index < devices.size() && index < 8; ++index) {
+            json += ",\"" + remoteLabel(devices[index].name, 36) + "\"";
+        }
+        return json + "]";
+    };
+    auto selectedName = [&](const std::vector<DeviceEntry>& devices, const std::wstring& selected, const std::string& defaultName) {
+        std::string source = defaultName;
+        if (!selected.empty()) {
+            source = "Unavailable selected endpoint";
+            for (const auto& entry : devices) {
+                if (entry.id == selected) { source = entry.name; break; }
+            }
+        }
+        return remoteLabel(source.empty() ? "System default unavailable" : source, 36);
+    };
+    return "\"inputs\":" + names(audioDevices_) + ",\"outputs\":" + names(outAudioDevices_) +
+        ",\"inputName\":\"" + selectedName(audioDevices_, currentDeviceId_, defaultDeviceName_) + "\"" +
+        ",\"outputName\":\"" + selectedName(outAudioDevices_, currentOutDeviceId_, defaultOutDeviceName_) + "\"" +
+        ",\"deviceGeneration\":" + std::to_string(remoteDeviceGeneration_) +
+        ",\"input\":" + std::to_string(getCurrentDeviceIndex()) +
+        ",\"output\":" + std::to_string(getCurrentOutDeviceIndex());
+}
+
+// Bound escaped JSON by wire bytes so the periodic permission snapshot fits
+// its datagram even with many endpoints. Keep complete UTF-8 code points.
+std::string ServerGui::remoteLabel(const std::string& text, size_t maxBytes) {
+    auto end = std::min(text.size(), maxBytes);
+    for (;;) {
+        while (end && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+        const auto escaped = escapeJson(text.substr(0, end));
+        if (escaped.size() <= maxBytes) return escaped;
+        --end;
+    }
+}
+
+std::string ServerGui::applyRemoteAudio(uint32_t command, int value) {
+    if (!RemoteControl::valid({0,0,command,value})) return "Invalid setting value";
+    if (command == 1 && onJitterChange_) { jitterBufferMs_ = value; onJitterChange_(value); return ""; }
+    if (command == 2 && onFrameSizeChange_) { frameSizeMs_ = value; onFrameSizeChange_(value); return ""; }
+    if (command == 3 && onCodecChange_) { rawPcm_ = value != 0; onCodecChange_(rawPcm_); return ""; }
+    if (command == 4 && onCaptureMode_) return onCaptureMode_(value != 0) ? "" : "Capture mode failed; previous route restored";
+    if (command == 5 || command == 6) {
+        std::wstring device;
+        {
+            std::lock_guard<std::mutex> lock(dataMutex_);
+            const auto& devices = command == 5 ? audioDevices_ : outAudioDevices_;
+            if (value < 0 || value > 8 || value > static_cast<int>(devices.size())) return "Device no longer available";
+            if (value) device = devices[value - 1].id;
+        }
+        const auto& callback = command == 5 ? onDeviceChange_ : onOutDeviceChange_;
+        return callback && callback(device) ? "" : "Device change failed; check the desktop route";
+    }
+    return "Unsupported setting";
 }
 
 void ServerGui::showPairRequest(const std::string& clientId, const std::string& name, const std::string& code) {
@@ -372,23 +503,37 @@ void ServerGui::addLogMessage(const std::string& msg) {
 }
 
 void ServerGui::updateDevices(const std::vector<std::pair<std::wstring, std::wstring>>& devices,
-                              const std::wstring& currentId) {
+                              const std::wstring& currentId, const std::wstring& defaultName) {
     std::lock_guard<std::mutex> lock(dataMutex_);
     audioDevices_.clear();
     for (const auto& [id, name] : devices) {
         audioDevices_.push_back({id, wideToUtf8(name)});
     }
     currentDeviceId_ = currentId;
+    defaultDeviceName_ = wideToUtf8(defaultName);
     devicesChanged_ = true;
+    ++remoteDeviceGeneration_;
 }
 
 void ServerGui::updateOutDevices(const std::vector<std::pair<std::wstring, std::wstring>>& devices,
-                               const std::wstring& currentId) {
+                               const std::wstring& currentId, const std::wstring& defaultName) {
     std::lock_guard<std::mutex> lock(dataMutex_);
+    std::string retainedName = "Selected microphone destination";
+    for (const auto& entry : outAudioDevices_) {
+        if (entry.id == currentId) retainedName = entry.name;
+    }
     outAudioDevices_.clear();
+    bool selectionFound = currentId.empty();
     for (const auto& [id, name] : devices) {
         outAudioDevices_.push_back({id, wideToUtf8(name)});
+        if (id == currentId) selectionFound = true;
+    }
+    if (!selectionFound) {
+        if (retainedName.find(" (unavailable)") == std::string::npos) retainedName += " (unavailable)";
+        outAudioDevices_.push_back({currentId, retainedName});
     }
     currentOutDeviceId_ = currentId;
+    defaultOutDeviceName_ = wideToUtf8(defaultName);
     outDevicesChanged_ = true;
+    ++remoteDeviceGeneration_;
 }

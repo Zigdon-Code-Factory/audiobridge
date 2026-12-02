@@ -1,4 +1,42 @@
-# AudioBridge 0.2.9
+# AudioBridge 0.3.0
+
+## New in 0.3.0
+
+- **Linux streaming server:** native x64 builds for Ubuntu 24.04, Debian 12
+  and Arch Linux, with the current desktop workspace, encrypted eight-device
+  streaming, PCM/Opus, low-latency frame settings and per-device permissions.
+- **Linux Flutter receiver:** receive PC audio and return microphone audio
+  using the existing encrypted protocol, with native PulseAudio/PipeWire audio,
+  desktop controls, direct-IP discovery and persistent pairing.
+- **Linux call routing:** use AudioBridge's virtual microphone in calling apps,
+  or select a physical microphone on the streaming PC. AudioBridge does not
+  require a Windows driver on Linux.
+- **Shared voice processing:** CPU cleanup models, voice gate, low cut, makeup
+  gain, live timing and microphone-check recordings. An optional Ubuntu
+  CUDA-runtime build and external AMD-compatible ONNX Runtime builds expose
+  provider-specific acceleration when supported.
+- The Windows and Android applications retain the existing 0.2.9 functionality.
+  Android build 16 upgrades build 15 using the existing signing identity.
+
+### Installation
+
+Extract the complete archive for your distribution. Run
+`bundle/audiobridge-server` for the streaming PC or
+`bundle/audiobridge-client` for the receiver. Keep the bundled libraries and
+models together. Follow the [Linux server guide](linux/README.md) and
+[Linux client guide](flutter_app/linux/README.md) for runtime dependencies.
+The standard Linux server bundles support verified in-app updates; GPU/custom
+server bundles and the Linux receiver are updated manually.
+
+### Validation limits
+
+Ubuntu 24.04, Debian 12 and Arch were tested using Linux userspace toolchains,
+synthetic audio, encrypted loopback transport and virtual displays. This is not
+certification of physical Bluetooth devices, long-duration Wi-Fi performance
+or real-GPU inference. The CUDA runtime was built and tested without an
+available GPU. See [Linux parity review](linux/PARITY.md).
+
+## AudioBridge 0.2.9
 
 Open **Audio Processing → Model & rendering device** on Windows to select a cleanup model and see its recommended processor.
 

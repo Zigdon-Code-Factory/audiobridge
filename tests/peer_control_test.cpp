@@ -16,8 +16,7 @@ static void command(Client& client, uint32_t id, uint32_t operation, int32_t val
 
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    WSADATA sockets;
-    assert(WSAStartup(MAKEWORD(2, 2), &sockets) == 0);
+    TestEnvironment environment;
     uint8_t bytes[16]{};
     RemoteControl::Request decoded;
     assert(!RemoteControl::decode(bytes, 15, decoded));
@@ -33,9 +32,7 @@ int main() {
     }
     assert(!RemoteControl::storedAdmin("") && !RemoteControl::storedAdmin("Admin"));
     assert(!RemoteControl::storedAdmin("admin|anything") && RemoteControl::storedAdmin("admin"));
-    char executable[MAX_PATH]{};
-    GetModuleFileNameA(nullptr, executable, MAX_PATH);
-    const auto file = std::filesystem::path(executable).parent_path() / "approved_peers.txt";
+    const auto file = environment.peersFile();
     const std::string legacyKey = "v2:" + std::string(64, 'a');
     {
         std::ofstream seed(file);
@@ -84,11 +81,10 @@ int main() {
         assert(phone.packet(RemoteControl::resultType).find("Read only") != std::string::npos);
         server.processControls(apply);
         assert(applied == 0);
-        const auto blockedFile = std::filesystem::path(file.string() + ".tmp");
-        assert(std::filesystem::create_directory(blockedFile));
+        PeerStoreBlock blockedFile(file);
         assert(!server.setPeerAdmin(id, true));
         assert(!server.getApprovedPeers().at(id).admin);
-        assert(std::filesystem::remove(blockedFile));
+        blockedFile.release();
         assert(server.setPeerAdmin(id, true));
         assert(!server.setPeerAdmin("missing", true));
         {
@@ -168,12 +164,11 @@ int main() {
         command(phone, 8, 1, 40);
         eventually([&] { restored.processControls(apply); return applied == 13; });
         assert(phone.packet(RemoteControl::resultType).find("\"ok\":true") != std::string::npos);
-        const auto blockedFile = std::filesystem::path(file.string() + ".tmp");
-        assert(std::filesystem::create_directory(blockedFile));
+        PeerStoreBlock blockedFile(file);
         assert(!restored.revokePeer(id));
         assert(restored.getApprovedPeers().at(id).admin);
         assert(restored.getApprovedPeers().at(id).pskHex == key);
-        assert(std::filesystem::remove(blockedFile));
+        blockedFile.release();
         assert(restored.setPeerAdmin(id, false));
         assert(restored.revokePeer(id));
         restored.shutdown();
@@ -186,6 +181,5 @@ int main() {
         restored.shutdown();
     }
     std::filesystem::remove(file);
-    WSACleanup();
     puts("Peer permission protocol, read-only migration, authorization, connected downgrade and restore passed");
 }

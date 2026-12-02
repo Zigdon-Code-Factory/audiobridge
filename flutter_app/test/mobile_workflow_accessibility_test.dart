@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 import 'package:audiobridge/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -73,11 +74,15 @@ final class ImmediateFile implements File {
   }
 
   @override
+  Future<File> rename(String newPath) async => ImmediateFile(file.renameSync(newPath));
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class NativeAudioFixture {
-  bool recording = true;
+  bool recording = defaultTargetPlatform != TargetPlatform.linux;
+  Map? connectionArguments;
   bool micMuted = false;
   bool muted = false;
   double volume = 1;
@@ -97,7 +102,10 @@ class NativeAudioFixture {
   Future<Object?> handle(MethodCall call) async {
     calls.add(call.method);
     switch (call.method) {
+      case 'getAppDirectory':
+        return '/data/data/com.audiobridge.audiobridge/files';
       case 'connect':
+        connectionArguments = call.arguments as Map;
         connected = true;
         return 'accepted';
       case 'isDtlsActive':
@@ -271,6 +279,63 @@ Future<void> withConnectedApp(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Linux client uses persistent identity and explicit microphone opt-in', (
+    tester,
+  ) async {
+    await withConnectedApp(tester, (native) async {
+      expect(native.calls, contains('getAppDirectory'));
+      expect(native.connectionArguments?['deviceId'], isNotEmpty);
+      expect(native.connectionArguments?['deviceId'], isNot('unknown'));
+      expect(native.calls, isNot(contains('startRecording')));
+      expect(find.byTooltip('App updates'), findsNothing);
+      expect(find.text('Client audio'), findsOneWidget);
+      expect(find.text('Mic: System default'), findsOneWidget);
+      final mic = find.byKey(const ValueKey('phoneMicrophone'));
+      await tester.ensureVisible(mic);
+      await tester.tap(mic);
+      await tester.pump();
+      expect(native.recording, isTrue);
+      final mute = find.byKey(const ValueKey('clientMicMute'));
+      await tester.ensureVisible(mute);
+      await tester.tap(mute);
+      await tester.pump();
+      expect(native.micMuted, isTrue);
+      expect(find.text('Mic muted (stop)'), findsOneWidget);
+      await tester.tap(mute);
+      await tester.pump();
+      expect(native.micMuted, isFalse);
+      await tester.ensureVisible(mic);
+      await tester.tap(mic);
+      await tester.pump();
+      expect(native.recording, isFalse);
+      expect(mute, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+
+  testWidgets('Linux find-by-IP validates address and keeps update UI hidden', (
+    tester,
+  ) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const AudioBridgeApp());
+    await tester.pump();
+    expect(find.byTooltip('App updates'), findsNothing);
+    await tester.ensureVisible(find.text('Find server by IP address'));
+    await tester.tap(find.text('Find server by IP address'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'invalid address');
+    await tester.tap(find.text('Find'));
+    await tester.pump();
+    expect(find.text('Enter a valid IPv4 address'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   testWidgets('Reduced motion keeps both PC settings expansions operable', (
     tester,
