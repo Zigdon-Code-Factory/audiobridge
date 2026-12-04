@@ -1,15 +1,16 @@
-# AudioBridge Flutter Receiver
+# AudioBridge Client (Flutter)
 
-The same Flutter client supports Android and Linux desktop. For Arch, Debian,
-Ubuntu, build instructions, audio routing, and tests, see [Linux client](linux/README.md).
+The same Flutter client supports **Android**, **iOS**, **macOS**, and **Linux** desktop.
+- For Arch, Debian, and Ubuntu build instructions, audio routing, and tests, see [Linux client](linux/README.md).
+- For iPhone/iPad build instructions, see [iOS client](ios/README.md).
 
-## Android receiver
+## Android Client
 
-Discovers and connects to an AudioBridge Windows server on the local network, receiving Opus-encoded audio over UDP and playing it back with ultra-low latency via Oboe.
+Discovers and connects to an AudioBridge Server on the local network, receiving Opus-encoded or PCM audio over UDP and playing it back with ultra-low latency via Oboe (Android), CoreAudio RemoteIO (iOS), CoreAudio DefaultOutput/HALOutput (macOS), or PipeWire/PulseAudio (Linux).
 
 ## Requirements
 
-- Flutter 3.22+ with Android SDK
+- Flutter 3.29+ (Dart SDK `^3.7.2`) with Android SDK / Xcode (for iOS/macOS)
 - Android NDK (installed via Flutter — `flutter doctor` will verify)
 - Android device or emulator running API 27+ (recommended for low-latency AAudio)
   - API 21+ is supported but falls back to OpenSL ES with higher latency

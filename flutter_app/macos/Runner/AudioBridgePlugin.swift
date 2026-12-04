@@ -117,12 +117,13 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       let args = call.arguments as? [String: Any] ?? [:]
       let ip = args["ip"] as? String ?? ""
       let port = args["port"] as? Int ?? 4012
-      let deviceName = args["deviceName"] as? String ?? "AudioBridge"
+      let deviceName = args["deviceName"] as? String ?? "AudioBridge Client"
       let deviceId = args["deviceId"] as? String ?? ""
       let psk = args["pskHex"] as? String ?? ""
+      let gen = ab_begin_network_op()
       networkQueue.async {
         var reply = "error|Connection failed"
-        if let raw = ab_connect(ip, Int32(clamping: port), deviceName, deviceId, psk) {
+        if let raw = ab_connect_gen(ip, Int32(clamping: port), deviceName, deviceId, psk, gen) {
           reply = String(cString: raw)
           ab_free_string(raw)
         }
@@ -130,8 +131,9 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       }
 
     case "disconnect":
+      let gen = ab_begin_network_op()
       networkQueue.async {
-        ab_disconnect()
+        ab_disconnect_gen(gen)
         DispatchQueue.main.async { result(nil) }
       }
 
@@ -216,6 +218,8 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
             result(true)
           } else if rc == 1 {
             result(FlutterError(code: "NO_HANDSET_MIC", message: "macOS could not find the built-in microphone.", details: nil))
+          } else if rc == 3 {
+            result(FlutterError(code: "NO_BLUETOOTH_MIC", message: "macOS could not find a Bluetooth microphone.", details: nil))
           } else if source == "phone" {
             result(FlutterError(code: "HANDSET_MIC_FAILED", message: "macOS could not open the built-in microphone.", details: nil))
           } else {

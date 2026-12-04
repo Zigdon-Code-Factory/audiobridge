@@ -74,8 +74,11 @@ try {
     }
 } finally { $zip.Dispose() }
 $apk = Join-Path $output 'AudioBridge-Client-Android.apk'
+$legacyApk = Join-Path $output 'AudioBridge-Android.apk'
 Copy-Item -LiteralPath (Join-Path $repository 'flutter_app/build/app/outputs/flutter-apk/app-release.apk') -Destination $apk
-$checksums = foreach ($file in @($archive, $apk)) {
+# Keep a legacy-named copy so Android 0.3.0 in-app updaters can upgrade seamlessly to 0.3.1+.
+Copy-Item -LiteralPath $apk -Destination $legacyApk
+$checksums = foreach ($file in @($archive, $apk, $legacyApk)) {
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([IO.Path]::GetFileName($file))"
 }

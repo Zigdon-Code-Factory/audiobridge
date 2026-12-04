@@ -133,28 +133,36 @@ OSStatus caInputCallback(void* inRefCon,
                          AudioBufferList* ioData) {
     AudioCapture* capture = (AudioCapture*)inRefCon;
     AudioComponentInstance au = (AudioComponentInstance)capture->audioUnit_;
+    if (!au || inNumberFrames == 0 || inNumberFrames > AudioCapture::kMaxCaptureFrames) {
+        return noErr;
+    }
 
-    // Allocate buffer for capture
     AudioBufferList bufList;
     bufList.mNumberBuffers = 1;
     bufList.mBuffers[0].mDataByteSize = inNumberFrames * 2 * sizeof(float); // stereo
     bufList.mBuffers[0].mNumberChannels = 2;
-
-    std::vector<float> buffer(inNumberFrames * 2);
-    bufList.mBuffers[0].mData = buffer.data();
+    bufList.mBuffers[0].mData = capture->captureScratch_.data();
 
     OSStatus status = AudioUnitRender(au, ioActionFlags, inTimeStamp,
                                        inBusNumber, inNumberFrames, &bufList);
     if (status != noErr) return status;
 
     if (capture->callback_ && capture->running_) {
-        // Deliver in 480-sample chunks (10ms at 48kHz)
-        const float* data = buffer.data();
-        uint32_t remaining = inNumberFrames;
-        while (remaining >= 480) {
-            capture->callback_(data, 480);
-            data += 480 * 2;
-            remaining -= 480;
+        // Accumulate arbitrary CoreAudio callback sizes (e.g. 128, 256, 512 frames)
+        // and emit complete 480-frame (10 ms @ 48 kHz) stereo chunks without dropping remainders.
+        const size_t newSamples = static_cast<size_t>(inNumberFrames) * 2;
+        capture->frameAccum_.insert(capture->frameAccum_.end(),
+                                    capture->captureScratch_.data(),
+                                    capture->captureScratch_.data() + newSamples);
+        constexpr size_t chunkSamples = static_cast<size_t>(AudioCapture::kChunkFrames) * 2;
+        size_t offset = 0;
+        while (capture->frameAccum_.size() - offset >= chunkSamples) {
+            capture->callback_(capture->frameAccum_.data() + offset, AudioCapture::kChunkFrames);
+            offset += chunkSamples;
+        }
+        if (offset > 0) {
+            capture->frameAccum_.erase(capture->frameAccum_.begin(),
+                                       capture->frameAccum_.begin() + static_cast<ptrdiff_t>(offset));
         }
     }
 
@@ -163,7 +171,11 @@ OSStatus caInputCallback(void* inRefCon,
 
 bool AudioCapture::start(FrameCallback callback) {
     if (running_) return false;
+    cleanup();
     callback_ = callback;
+    captureScratch_.assign(static_cast<size_t>(kMaxCaptureFrames) * 2, 0.0f);
+    frameAccum_.clear();
+    frameAccum_.reserve((static_cast<size_t>(kMaxCaptureFrames) + kChunkFrames) * 2);
 
     // Set up AudioUnit for input
     AudioComponentDescription desc = {
@@ -179,25 +191,33 @@ bool AudioCapture::start(FrameCallback callback) {
         return false;
     }
 
-    AudioComponentInstance au;
+    AudioComponentInstance au = nullptr;
     OSStatus status = AudioComponentInstanceNew(comp, &au);
-    if (status != noErr) {
+    if (status != noErr || !au) {
         printf("Failed to create audio unit: %d\n", (int)status);
         return false;
     }
-    audioUnit_ = au;
+    auto failUnit = [&](const char* step, OSStatus err) {
+        printf("Failed to %s audio unit: %d\n", step, (int)err);
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
+        return false;
+    };
 
     // Enable input, disable output
     UInt32 enableIO = 1;
-    AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
-                         kAudioUnitScope_Input, 1, &enableIO, sizeof(enableIO));
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Input, 1, &enableIO, sizeof(enableIO));
+    if (status != noErr) return failUnit("enable input on", status);
     enableIO = 0;
-    AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
-                         kAudioUnitScope_Output, 0, &enableIO, sizeof(enableIO));
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Output, 0, &enableIO, sizeof(enableIO));
+    if (status != noErr) return failUnit("disable output on", status);
 
     // Set device
-    AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice,
-                         kAudioUnitScope_Global, 0, &deviceId_, sizeof(deviceId_));
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice,
+                                  kAudioUnitScope_Global, 0, &deviceId_, sizeof(deviceId_));
+    if (status != noErr) return failUnit("select device on", status);
 
     // Set format: 48kHz stereo float
     AudioStreamBasicDescription fmt = {};
@@ -210,28 +230,35 @@ bool AudioCapture::start(FrameCallback callback) {
     fmt.mBytesPerFrame = 8;
     fmt.mBytesPerPacket = 8;
 
-    AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                         kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
+    status = AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
+    if (status != noErr) return failUnit("set stream format on", status);
+
+    UInt32 maxFrames = kMaxCaptureFrames;
+    AudioUnitSetProperty(au, kAudioUnitProperty_MaximumFramesPerSlice,
+                         kAudioUnitScope_Global, 0, &maxFrames, sizeof(maxFrames));
 
     // Set callback
     AURenderCallbackStruct callbackStruct;
     callbackStruct.inputProc = caInputCallback;
     callbackStruct.inputProcRefCon = this;
-    AudioUnitSetProperty(au, kAudioOutputUnitProperty_SetInputCallback,
-                         kAudioUnitScope_Global, 0, &callbackStruct, sizeof(callbackStruct));
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_SetInputCallback,
+                                  kAudioUnitScope_Global, 0, &callbackStruct, sizeof(callbackStruct));
+    if (status != noErr) return failUnit("set input callback on", status);
 
     status = AudioUnitInitialize(au);
-    if (status != noErr) {
-        printf("Failed to initialize audio unit: %d\n", (int)status);
-        return false;
-    }
+    if (status != noErr) return failUnit("initialize", status);
 
+    audioUnit_ = au;
     running_ = true;
 
     status = AudioOutputUnitStart(au);
     if (status != noErr) {
         printf("Failed to start audio unit: %d\n", (int)status);
         running_ = false;
+        AudioUnitUninitialize(au);
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
         return false;
     }
 
@@ -244,4 +271,5 @@ void AudioCapture::stop() {
     if (audioUnit_) {
         AudioOutputUnitStop((AudioComponentInstance)audioUnit_);
     }
+    frameAccum_.clear();
 }

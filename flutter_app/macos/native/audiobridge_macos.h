@@ -29,6 +29,7 @@ float ab_player_output_peak(void);
 //   0 = started
 //   1 = requested built-in mic ("phone") not found
 //   2 = failed to open/start CoreAudio input device
+//   3 = requested Bluetooth mic ("bluetooth") not found
 int32_t ab_mic_start(const char* mic_source);
 void ab_mic_stop(void);
 void ab_mic_set_muted(bool muted);
@@ -44,10 +45,14 @@ typedef struct {
 ab_audio_state ab_get_audio_state(void);
 
 // --- Connection (pairing, DTLS, control) ---
+uint64_t ab_begin_network_op(void);
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex);
+char* ab_connect_gen(const char* server_ip, int32_t server_port, const char* device_name,
+                     const char* device_id, const char* psk_hex, uint64_t generation);
 void ab_free_string(char* value);
 void ab_disconnect(void);
+void ab_disconnect_gen(uint64_t generation);
 void ab_send_control(int32_t command);
 bool ab_send_desktop_control(int32_t request, int32_t revision, int32_t command, int32_t value);
 void ab_send_keepalive(void);

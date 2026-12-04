@@ -36,6 +36,9 @@ public:
         totalPushes_++;
 
         // Insert sorted by sequence number, drop duplicates
+        const int target = std::max(targetSampleFrames_, 96); // >= 2.0ms floor for windowing
+        const int maxAbsoluteSamples = std::max(1200, target * 5);
+
         if (!frames_.empty() && frame.sequence <= frames_.back().sequence) {
             if (frame.sequence < frames_.front().sequence) {
                 totalDroppedOld_++;
@@ -46,8 +49,14 @@ public:
                 if (it->sequence > frame.sequence) {
                     frames_.insert(it, frame);
                     queuedSamples_ += frame.frameCount;
-                    queuedSamplesAtomic_.store(queuedSamples_, std::memory_order_relaxed);
                     totalReordered_++;
+                    while (queuedSamples_ > maxAbsoluteSamples && !frames_.empty()) {
+                        queuedSamples_ -= frames_.front().frameCount;
+                        frames_.pop_front();
+                        totalOverflows_++;
+                    }
+                    if (queuedSamples_ < 0) queuedSamples_ = 0;
+                    queuedSamplesAtomic_.store(queuedSamples_, std::memory_order_relaxed);
                     return;
                 }
             }
@@ -60,11 +69,8 @@ public:
         frames_.push_back(frame);
         queuedSamples_ += frame.frameCount;
 
-        const int target = std::max(targetSampleFrames_, 96); // >= 2.0ms floor for windowing
-
         // Dynamic hard cap (at least 25ms = 1200 frames, or 5x target) — bounds extreme Wi-Fi
         // stall bursts immediately rather than letting hundreds of milliseconds queue up.
-        const int maxAbsoluteSamples = std::max(1200, target * 5);
         while (queuedSamples_ > maxAbsoluteSamples && !frames_.empty()) {
             queuedSamples_ -= frames_.front().frameCount;
             frames_.pop_front();

@@ -794,9 +794,11 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'iPhone cannot scan the whole network. On the PC, run ipconfig and '
-                'enter the IPv4 address of its Wi-Fi or Ethernet adapter.',
+              Text(
+                Platform.isIOS
+                    ? 'iPhone cannot scan the whole network. On the PC, run ipconfig (or check network settings) '
+                      'and enter the IPv4 address of its Wi-Fi or Ethernet adapter.'
+                    : 'Enter the IPv4 address of the PC running AudioBridge Server on your local network.',
               ),
               const SizedBox(height: 12),
               TextField(
@@ -869,7 +871,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     try {
       // Don't pair with an empty identity if the user clicks Connect before
       // asynchronous storage initialization completes.
-      if (_linux) {
+      if (_linux ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS) {
         await _initialization;
         if (!mounted || epoch != _connectionEpoch) return;
         if (_deviceId.isEmpty || _deviceId == 'unknown') {

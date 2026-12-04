@@ -18,7 +18,8 @@
   The matching distro archive is verified, staged and swapped while XDG
   settings and pairings remain separate. GPU/custom installs, package-managed
   installations and the Linux Flutter receiver must be upgraded manually.
-- **Upgrading Windows or Android from 0.3.0 or earlier** requires one manual installation because 0.3.1 standardized executable and release asset names (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`, `AudioBridge-Client-Android.apk`). Close the app and extract the full Windows ZIP over your existing folder (or install the Android APK directly) to retain settings and pairings. Future releases from 0.3.1 onward can use **App updates** as usual.
+- **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, extract the full Windows ZIP over your existing folder to retain settings and pairings, **delete the old `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any pinned shortcuts. Future releases from 0.3.1 onward can use **App updates** as usual.
+- **Android 0.3.0** can upgrade to 0.3.1 via **App updates** because 0.3.1 publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
 - **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 using **App updates**.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
@@ -87,8 +88,9 @@ an initial manual download may trigger SmartScreen.
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
-   create a GitHub release with `AudioBridge-Client-Android.apk`,
-   `AudioBridge-Server-Windows-x64.zip`, the Linux archives and `SHA256SUMS.txt`.
+   create a GitHub release with `AudioBridge-Client-Android.apk` (and the 0.3.1
+   compatibility copy `AudioBridge-Android.apk`), `AudioBridge-Server-Windows-x64.zip`,
+   the Linux archives and `SHA256SUMS.txt`.
    Use `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` for
    CPU bundles and `audiobridge-client-{arch,debian-12,ubuntu-24.04}-x64.tar.gz`
    for receivers. Include every published asset in the checksum manifest.

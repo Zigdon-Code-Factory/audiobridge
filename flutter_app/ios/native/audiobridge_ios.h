@@ -40,13 +40,19 @@ float ab_player_output_peak(void);
 void ab_mic_set_muted(bool muted);
 
 // --- Connection (pairing, DTLS, control) ---
+// Reserve a monotonic generation token synchronously on the main thread before
+// dispatching ab_connect_gen() / ab_disconnect_gen() to a worker queue.
+uint64_t ab_begin_network_op(void);
 // Blocks until accepted, rejected, cancelled or timed out. Returns a heap string that
 // must be released with ab_free_string(): "accepted", "accepted|<psk>", "rejected|<reason>",
 // "timeout", "dtls_failed" or "error|<reason>".
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex);
+char* ab_connect_gen(const char* server_ip, int32_t server_port, const char* device_name,
+                     const char* device_id, const char* psk_hex, uint64_t generation);
 void ab_free_string(char* value);
 void ab_disconnect(void);
+void ab_disconnect_gen(uint64_t generation);
 void ab_send_control(int32_t command);
 bool ab_send_desktop_control(int32_t request, int32_t revision, int32_t command, int32_t value);
 void ab_send_keepalive(void);

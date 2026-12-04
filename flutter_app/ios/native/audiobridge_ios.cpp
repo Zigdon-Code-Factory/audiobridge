@@ -68,6 +68,13 @@ static AudioStreamBasicDescription pcm16Format(UInt32 channels) {
 
 class IosAudioEngine {
 public:
+    ~IosAudioEngine() {
+        halt();
+        std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
+        pipeline_.close();
+        mic_.close();
+    }
+
     // Called on the Swift audio queue after AVAudioSession is configured and active.
     // Rebuilds the unit; playback and microphone sessions survive a rebuild (route change).
     bool apply(bool playback, bool capture) {
@@ -87,8 +94,9 @@ public:
             ok = false;
         }
         if (!capture) {
+            // Preserve micMuted_ across temporary capture pauses (e.g. route recovery).
+            // Swift clears micMuted_ explicitly when recording is stopped or abandoned.
             mic_.close();
-            micMuted_.store(false);
         }
         captureWanted_.store(capture);
 
@@ -305,34 +313,52 @@ private:
     uint32_t micRenderErrors_ = 0;
 };
 
-static IosAudioEngine g_engine;
-
-// --- Connection (shared protocol in common/client_connection.cpp) ---
+// --- Runtime (deterministic teardown: stop RemoteIO -> disconnect network -> close codecs) ---
 
 class IosConnectionHost final : public abclient::ClientConnection::Host {
 public:
+    explicit IosConnectionHost(IosAudioEngine& engine) : engine_(engine) {}
     void onEvent(const char* method, const char* data) override { notifyDart(method, data); }
-    void onAudioPacket(const uint8_t* packet, int length) override { g_engine.feedPacket(packet, length); }
+    void onAudioPacket(const uint8_t* packet, int length) override { engine_.feedPacket(packet, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
-        g_engine.applyStreamSettings(settings);
+        engine_.applyStreamSettings(settings);
     }
     void onWorkerThreadStart(Worker) override {
         // Highest non-realtime QoS so UI work doesn't delay packets into the jitter buffer.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     }
+private:
+    IosAudioEngine& engine_;
 };
 
-static IosConnectionHost g_connectionHost;
-static abclient::ClientConnection g_connection(
-    g_connectionHost,
-    // iOS blocks LAN traffic until the user allows Local Network access.
-    abclient::ClientConnection::Options{
-        "Could not reach the PC. Check that Local Network access is on for AudioBridge "
-        "(Settings > Privacy & Security > Local Network) and that both devices are on the "
-        "same network."});
+struct IosRuntime {
+    IosAudioEngine engine;
+    IosConnectionHost host;
+    abclient::ClientConnection connection;
+
+    IosRuntime()
+        : host(engine),
+          connection(
+              host,
+              // iOS blocks LAN traffic until the user allows Local Network access.
+              abclient::ClientConnection::Options{
+                  "Could not reach the PC. Check that Local Network access is on for AudioBridge Client "
+                  "(Settings > Privacy & Security > Local Network) and that both devices are on the "
+                  "same network."}) {}
+
+    ~IosRuntime() {
+        // Stop RemoteIO callbacks before tearing down the connection so inputCallback
+        // cannot call enqueueMic() while ClientConnection is shutting down.
+        engine.halt();
+        connection.disconnect();
+        engine.apply(false, false);
+    }
+};
+
+static IosRuntime g_runtime;
 
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*) {
-    g_connection.enqueueMic(data, len);
+    g_runtime.connection.enqueueMic(data, len);
 }
 
 // --- C API ---
@@ -341,38 +367,48 @@ extern "C" {
 
 void ab_set_event_handler(ab_event_handler handler) { g_eventHandler.store(handler); }
 
-void ab_audio_halt(void) { g_engine.halt(); }
-bool ab_audio_apply(bool playback, bool capture) { return g_engine.apply(playback, capture); }
-ab_audio_state ab_get_audio_state(void) { return g_engine.state(); }
+void ab_audio_halt(void) { g_runtime.engine.halt(); }
+bool ab_audio_apply(bool playback, bool capture) { return g_runtime.engine.apply(playback, capture); }
+ab_audio_state ab_get_audio_state(void) { return g_runtime.engine.state(); }
 
 void ab_player_feed(const uint8_t* data, int32_t length) {
-    if (data && length > 0) g_engine.feedPacket(data, length);
+    if (data && length > 0) g_runtime.engine.feedPacket(data, length);
 }
-void ab_player_set_muted(bool muted) { g_engine.setMuted(muted); }
-void ab_player_set_volume(float volume) { g_engine.setVolume(volume); }
-double ab_player_latency_ms(void) { return g_engine.getLatency(); }
-float ab_player_output_peak(void) { return g_engine.getOutputPeakLevel(); }
-void ab_mic_set_muted(bool muted) { g_engine.setMicMuted(muted); }
+void ab_player_set_muted(bool muted) { g_runtime.engine.setMuted(muted); }
+void ab_player_set_volume(float volume) { g_runtime.engine.setVolume(volume); }
+double ab_player_latency_ms(void) { return g_runtime.engine.getLatency(); }
+float ab_player_output_peak(void) { return g_runtime.engine.getOutputPeakLevel(); }
+void ab_mic_set_muted(bool muted) { g_runtime.engine.setMicMuted(muted); }
+
+uint64_t ab_begin_network_op(void) { return g_runtime.connection.beginLifecycleOp(); }
 
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex) {
-    const std::string result = g_connection.connect(server_ip ? server_ip : "", server_port,
-                                                    device_name ? device_name : "",
-                                                    device_id ? device_id : "",
-                                                    psk_hex ? psk_hex : "");
+    return ab_connect_gen(server_ip, server_port, device_name, device_id, psk_hex,
+                          g_runtime.connection.beginLifecycleOp());
+}
+char* ab_connect_gen(const char* server_ip, int32_t server_port, const char* device_name,
+                     const char* device_id, const char* psk_hex, uint64_t generation) {
+    const std::string result = g_runtime.connection.connectWithGeneration(
+        server_ip ? server_ip : "", server_port,
+        device_name ? device_name : "",
+        device_id ? device_id : "",
+        psk_hex ? psk_hex : "",
+        generation);
     return strdup(result.c_str());
 }
 void ab_free_string(char* value) { free(value); }
-void ab_disconnect(void) { g_connection.disconnect(); }
-void ab_send_control(int32_t command) { g_connection.sendControl(static_cast<uint8_t>(command)); }
+void ab_disconnect(void) { g_runtime.connection.disconnect(); }
+void ab_disconnect_gen(uint64_t generation) { g_runtime.connection.disconnectWithGeneration(generation); }
+void ab_send_control(int32_t command) { g_runtime.connection.sendControl(static_cast<uint8_t>(command)); }
 bool ab_send_desktop_control(int32_t request, int32_t revision, int32_t command, int32_t value) {
-    return g_connection.sendDesktopControl(static_cast<uint32_t>(request), static_cast<uint32_t>(revision),
-                                           static_cast<uint32_t>(command), value);
+    return g_runtime.connection.sendDesktopControl(static_cast<uint32_t>(request), static_cast<uint32_t>(revision),
+                                                   static_cast<uint32_t>(command), value);
 }
-void ab_send_keepalive(void) { g_connection.sendKeepalive(); }
-void ab_send_ping(void) { g_connection.sendPing(); }
-double ab_get_rtt(void) { return g_connection.rttMs(); }
-bool ab_is_connected(void) { return g_connection.isConnected(); }
-bool ab_is_dtls_active(void) { return g_connection.isDtlsActive(); }
+void ab_send_keepalive(void) { g_runtime.connection.sendKeepalive(); }
+void ab_send_ping(void) { g_runtime.connection.sendPing(); }
+double ab_get_rtt(void) { return g_runtime.connection.rttMs(); }
+bool ab_is_connected(void) { return g_runtime.connection.isConnected(); }
+bool ab_is_dtls_active(void) { return g_runtime.connection.isDtlsActive(); }
 
 } // extern "C"

@@ -49,13 +49,24 @@ public:
     ClientConnection(const ClientConnection&) = delete;
     ClientConnection& operator=(const ClientConnection&) = delete;
 
+    // Reserve a monotonic lifecycle token synchronously on the caller's ordering thread
+    // (e.g. main/UI thread) before dispatching connectWithGeneration / disconnectWithGeneration
+    // to a worker queue, guaranteeing newer requests cancel superseded ones regardless of
+    // worker scheduling order.
+    uint64_t beginLifecycleOp() {
+        return lifecycleGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    }
+
     // Blocking, with bounded deadlines (5 s to answer, 35 s for pairing approval,
     // 10 s for the DTLS handshake). Any previous session is closed first. Returns "accepted",
     // "accepted|<new key>" after pairing, "rejected|<reason>", "timeout",
     // "dtls_failed" or "error|<message>". pskHex is the stored key, or empty to pair.
     std::string connect(const char* serverIp, int serverPort, const char* deviceName,
                         const char* deviceId, const char* pskHex);
+    std::string connectWithGeneration(const char* serverIp, int serverPort, const char* deviceName,
+                                      const char* deviceId, const char* pskHex, uint64_t generation);
     void disconnect();
+    void disconnectWithGeneration(uint64_t generation);
 
     // Real-time safe: copies into a small queue or drops the packet, never waits.
     void enqueueMic(const uint8_t* data, size_t length);
@@ -79,6 +90,7 @@ private:
     void writeHeader(uint8_t* buffer, uint8_t type, uint16_t payloadLength);
     void sendPacket(const uint8_t* data, size_t length);
     void closeSocket();
+    void disconnectLocked();
     void micSendLoop();
     void recvLoop();
     void processPacket(const uint8_t* data, int length);
@@ -86,7 +98,7 @@ private:
     Host& host_;
     const Options options_;
     std::recursive_mutex lifecycleMutex_;
-    std::atomic<bool> cancelled_{false};
+    std::atomic<uint64_t> lifecycleGeneration_{0};
     MicPacket micPackets_[MIC_QUEUE];
     size_t micHead_ = 0, micCount_ = 0;
     std::mutex micMutex_;
@@ -101,8 +113,9 @@ private:
     std::thread recvThread_;
     std::chrono::steady_clock::time_point streamStart_;
     std::chrono::steady_clock::time_point lastServerPacket_; // receive thread after connect
+    std::mutex pingMutex_;
     std::chrono::steady_clock::time_point lastPingSent_;
-    std::atomic<bool> pingPending_{false};
+    bool pingPending_ = false;
     std::atomic<double> rttMs_{0.0};
     std::atomic<uint32_t> sequence_{0};
 };

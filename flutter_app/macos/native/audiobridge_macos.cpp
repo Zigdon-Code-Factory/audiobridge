@@ -190,6 +190,11 @@ static float querySystemOutputVolume() {
 
 class MacAudioEngine {
 public:
+    ~MacAudioEngine() {
+        stopCapture();
+        stopPlayback();
+    }
+
     bool startPlayback() {
         std::lock_guard<std::recursive_mutex> lk(playbackMutex_);
         teardownPlaybackLocked();
@@ -267,10 +272,12 @@ public:
         pipeline_.close();
     }
 
-    // Return: 0 = ok, 1 = NO_HANDSET_MIC, 2 = failed
+    // Return: 0 = ok, 1 = NO_HANDSET_MIC, 2 = failed, 3 = NO_BLUETOOTH_MIC
     int32_t startCapture(const char* micSource) {
         std::lock_guard<std::recursive_mutex> lk(captureMutex_);
         teardownCaptureLocked();
+        captureWanted_.store(false);
+        mic_.close();
 
         const std::string source = micSource ? micSource : "auto";
         AudioDeviceID deviceId = kAudioObjectUnknown;
@@ -283,7 +290,8 @@ public:
         } else if (source == "bluetooth") {
             deviceId = findInputDeviceByTransport(/*builtIn=*/false, /*bluetooth=*/true);
             if (deviceId == kAudioObjectUnknown) {
-                deviceId = getDefaultDevice(kAudioHardwarePropertyDefaultInputDevice);
+                AB_LOGE("Bluetooth microphone not found");
+                return 3;
             }
         } else {
             deviceId = getDefaultDevice(kAudioHardwarePropertyDefaultInputDevice);
@@ -306,6 +314,7 @@ public:
         AudioComponent comp = AudioComponentFindNext(nullptr, &desc);
         if (!comp) {
             AB_LOGE("HALOutput AudioComponent not found");
+            mic_.close();
             return 2;
         }
 
@@ -313,6 +322,7 @@ public:
         OSStatus status = AudioComponentInstanceNew(comp, &unit);
         if (status != noErr || !unit) {
             AB_LOGE("HALOutput AudioComponentInstanceNew failed: %d", (int)status);
+            mic_.close();
             return 2;
         }
 
@@ -323,6 +333,8 @@ public:
                 converter_ = nullptr;
             }
             AudioComponentInstanceDispose(unit);
+            captureWanted_.store(false);
+            mic_.close();
             return 2;
         };
 
@@ -440,6 +452,10 @@ public:
     }
 
 private:
+    // Private non-zero OSStatus signaling "no more input frames right now" without
+    // telling AudioConverterFillComplexBuffer that the stream reached EOF.
+    static constexpr OSStatus kConverterNoMoreInput = 0x6E6D6F72; // 'nmor'
+
     struct ConverterInputState {
         const float* data = nullptr;
         UInt32 framesRemaining = 0;
@@ -452,7 +468,7 @@ private:
         auto* st = static_cast<ConverterInputState*>(userData);
         if (st->framesRemaining == 0) {
             *ioNumberDataPackets = 0;
-            return noErr;
+            return kConverterNoMoreInput;
         }
         const UInt32 toProvide = std::min(*ioNumberDataPackets, st->framesRemaining);
         ioData->mNumberBuffers = 1;
@@ -535,20 +551,25 @@ private:
         if (!self->mic_.isOpen() || !self->captureActive_.load(std::memory_order_relaxed)) return noErr;
 
         ConverterInputState state{self->captureBuf_.data(), numFrames, ch};
-        UInt32 outFrames = static_cast<UInt32>(self->convertedMicBuf_.size() / MIC_CHANNELS);
-        AudioBufferList outBuffers{};
-        outBuffers.mNumberBuffers = 1;
-        outBuffers.mBuffers[0].mNumberChannels = MIC_CHANNELS;
-        outBuffers.mBuffers[0].mDataByteSize = outFrames * MIC_CHANNELS * static_cast<UInt32>(sizeof(int16_t));
-        outBuffers.mBuffers[0].mData = self->convertedMicBuf_.data();
+        const UInt32 capacityFrames = static_cast<UInt32>(self->convertedMicBuf_.size() / MIC_CHANNELS);
+        const bool micMuted = self->micMuted_.load(std::memory_order_relaxed);
+        while (state.framesRemaining > 0) {
+            UInt32 outFrames = capacityFrames;
+            AudioBufferList outBuffers{};
+            outBuffers.mNumberBuffers = 1;
+            outBuffers.mBuffers[0].mNumberChannels = MIC_CHANNELS;
+            outBuffers.mBuffers[0].mDataByteSize = outFrames * MIC_CHANNELS * static_cast<UInt32>(sizeof(int16_t));
+            outBuffers.mBuffers[0].mData = self->convertedMicBuf_.data();
 
-        status = AudioConverterFillComplexBuffer(self->converter_, &MacAudioEngine::converterInputProc,
-                                                 &state, &outFrames, &outBuffers, nullptr);
-        if (status != noErr || outFrames == 0) return noErr;
-
-        self->receivedFrames_.store(true, std::memory_order_relaxed);
-        self->mic_.push(self->convertedMicBuf_.data(), static_cast<int>(outFrames), MIC_CHANNELS,
-                        self->micMuted_.load(std::memory_order_relaxed));
+            status = AudioConverterFillComplexBuffer(self->converter_, &MacAudioEngine::converterInputProc,
+                                                     &state, &outFrames, &outBuffers, nullptr);
+            if (status != noErr && status != kConverterNoMoreInput) break;
+            if (outFrames > 0) {
+                self->receivedFrames_.store(true, std::memory_order_relaxed);
+                self->mic_.push(self->convertedMicBuf_.data(), static_cast<int>(outFrames), MIC_CHANNELS, micMuted);
+            }
+            if (status == kConverterNoMoreInput || outFrames == 0) break;
+        }
         return noErr;
     }
 
@@ -572,32 +593,50 @@ private:
     uint32_t micRenderErrors_ = 0;
 };
 
-static MacAudioEngine g_engine;
-
-// --- Connection (shared protocol in common/client_connection.cpp) ---
+// --- Runtime (deterministic teardown: stop capture -> disconnect network -> stop playback) ---
 
 class MacConnectionHost final : public abclient::ClientConnection::Host {
 public:
+    explicit MacConnectionHost(MacAudioEngine& engine) : engine_(engine) {}
     void onEvent(const char* method, const char* data) override { notifyDart(method, data); }
-    void onAudioPacket(const uint8_t* packet, int length) override { g_engine.feedPacket(packet, length); }
+    void onAudioPacket(const uint8_t* packet, int length) override { engine_.feedPacket(packet, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
-        g_engine.applyStreamSettings(settings);
+        engine_.applyStreamSettings(settings);
     }
     void onWorkerThreadStart(Worker) override {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     }
+private:
+    MacAudioEngine& engine_;
 };
 
-static MacConnectionHost g_connectionHost;
-static abclient::ClientConnection g_connection(
-    g_connectionHost,
-    abclient::ClientConnection::Options{
-        "Could not reach the PC. Check that Local Network access is on for AudioBridge "
-        "(System Settings > Privacy & Security > Local Network) and that both devices are on "
-        "the same network."});
+struct MacRuntime {
+    MacAudioEngine engine;
+    MacConnectionHost host;
+    abclient::ClientConnection connection;
+
+    MacRuntime()
+        : host(engine),
+          connection(
+              host,
+              abclient::ClientConnection::Options{
+                  "Could not reach the PC. Check that Local Network access is on for AudioBridge Client "
+                  "(System Settings > Privacy & Security > Local Network) and that both devices are on "
+                  "the same network."}) {}
+
+    ~MacRuntime() {
+        // Stop mic capture first so inputCallback cannot call enqueueMic() during disconnect;
+        // then disconnect so recvLoop cannot call feedPacket() while playback stops.
+        engine.stopCapture();
+        connection.disconnect();
+        engine.stopPlayback();
+    }
+};
+
+static MacRuntime g_runtime;
 
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*) {
-    g_connection.enqueueMic(data, len);
+    g_runtime.connection.enqueueMic(data, len);
 }
 
 // --- C API ---
@@ -606,43 +645,53 @@ extern "C" {
 
 void ab_set_event_handler(ab_event_handler handler) { g_eventHandler.store(handler); }
 
-bool ab_player_start(void) { return g_engine.startPlayback(); }
-void ab_player_stop(void) { g_engine.stopPlayback(); }
+bool ab_player_start(void) { return g_runtime.engine.startPlayback(); }
+void ab_player_stop(void) { g_runtime.engine.stopPlayback(); }
 void ab_player_feed(const uint8_t* data, int32_t length) {
-    if (data && length > 0) g_engine.feedPacket(data, length);
+    if (data && length > 0) g_runtime.engine.feedPacket(data, length);
 }
-void ab_player_set_muted(bool muted) { g_engine.setMuted(muted); }
-void ab_player_set_volume(float volume) { g_engine.setVolume(volume); }
-double ab_player_latency_ms(void) { return g_engine.getLatency(); }
+void ab_player_set_muted(bool muted) { g_runtime.engine.setMuted(muted); }
+void ab_player_set_volume(float volume) { g_runtime.engine.setVolume(volume); }
+double ab_player_latency_ms(void) { return g_runtime.engine.getLatency(); }
 double ab_player_output_latency_ms(void) { return queryDefaultOutputLatencyMs(); }
 float ab_player_system_volume(void) { return querySystemOutputVolume(); }
-float ab_player_output_peak(void) { return g_engine.getOutputPeakLevel(); }
+float ab_player_output_peak(void) { return g_runtime.engine.getOutputPeakLevel(); }
 
-int32_t ab_mic_start(const char* mic_source) { return g_engine.startCapture(mic_source); }
-void ab_mic_stop(void) { g_engine.stopCapture(); }
-void ab_mic_set_muted(bool muted) { g_engine.setMicMuted(muted); }
+int32_t ab_mic_start(const char* mic_source) { return g_runtime.engine.startCapture(mic_source); }
+void ab_mic_stop(void) { g_runtime.engine.stopCapture(); }
+void ab_mic_set_muted(bool muted) { g_runtime.engine.setMicMuted(muted); }
 
-ab_audio_state ab_get_audio_state(void) { return g_engine.state(); }
+ab_audio_state ab_get_audio_state(void) { return g_runtime.engine.state(); }
+
+uint64_t ab_begin_network_op(void) { return g_runtime.connection.beginLifecycleOp(); }
 
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex) {
-    const std::string result = g_connection.connect(server_ip ? server_ip : "", server_port,
-                                                    device_name ? device_name : "",
-                                                    device_id ? device_id : "",
-                                                    psk_hex ? psk_hex : "");
+    return ab_connect_gen(server_ip, server_port, device_name, device_id, psk_hex,
+                          g_runtime.connection.beginLifecycleOp());
+}
+char* ab_connect_gen(const char* server_ip, int32_t server_port, const char* device_name,
+                     const char* device_id, const char* psk_hex, uint64_t generation) {
+    const std::string result = g_runtime.connection.connectWithGeneration(
+        server_ip ? server_ip : "", server_port,
+        device_name ? device_name : "",
+        device_id ? device_id : "",
+        psk_hex ? psk_hex : "",
+        generation);
     return strdup(result.c_str());
 }
 void ab_free_string(char* value) { free(value); }
-void ab_disconnect(void) { g_connection.disconnect(); }
-void ab_send_control(int32_t command) { g_connection.sendControl(static_cast<uint8_t>(command)); }
+void ab_disconnect(void) { g_runtime.connection.disconnect(); }
+void ab_disconnect_gen(uint64_t generation) { g_runtime.connection.disconnectWithGeneration(generation); }
+void ab_send_control(int32_t command) { g_runtime.connection.sendControl(static_cast<uint8_t>(command)); }
 bool ab_send_desktop_control(int32_t request, int32_t revision, int32_t command, int32_t value) {
-    return g_connection.sendDesktopControl(static_cast<uint32_t>(request), static_cast<uint32_t>(revision),
-                                           static_cast<uint32_t>(command), value);
+    return g_runtime.connection.sendDesktopControl(static_cast<uint32_t>(request), static_cast<uint32_t>(revision),
+                                                   static_cast<uint32_t>(command), value);
 }
-void ab_send_keepalive(void) { g_connection.sendKeepalive(); }
-void ab_send_ping(void) { g_connection.sendPing(); }
-double ab_get_rtt(void) { return g_connection.rttMs(); }
-bool ab_is_connected(void) { return g_connection.isConnected(); }
-bool ab_is_dtls_active(void) { return g_connection.isDtlsActive(); }
+void ab_send_keepalive(void) { g_runtime.connection.sendKeepalive(); }
+void ab_send_ping(void) { g_runtime.connection.sendPing(); }
+double ab_get_rtt(void) { return g_runtime.connection.rttMs(); }
+bool ab_is_connected(void) { return g_runtime.connection.isConnected(); }
+bool ab_is_dtls_active(void) { return g_runtime.connection.isDtlsActive(); }
 
 } // extern "C"

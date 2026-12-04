@@ -137,10 +137,13 @@ OSStatus caRenderCallback(void* inRefCon,
 
 bool AudioRender::start() {
     if (running_) return false;
+    cleanup();
+    if (deviceId_ == 0 && !initialize()) return false;
 
+    // Use HALOutput so we explicitly bind to the selected output device (e.g. a virtual mic bus).
     AudioComponentDescription desc = {
         kAudioUnitType_Output,
-        kAudioUnitSubType_DefaultOutput,
+        kAudioUnitSubType_HALOutput,
         kAudioUnitManufacturer_Apple,
         0, 0
     };
@@ -148,9 +151,29 @@ bool AudioRender::start() {
     AudioComponent comp = AudioComponentFindNext(nullptr, &desc);
     if (!comp) return false;
 
-    AudioComponentInstance au;
-    if (AudioComponentInstanceNew(comp, &au) != noErr) return false;
-    audioUnit_ = au;
+    AudioComponentInstance au = nullptr;
+    if (AudioComponentInstanceNew(comp, &au) != noErr || !au) return false;
+    auto failUnit = [&](const char* step, OSStatus err) {
+        printf("AudioRender %s failed: %d (device=%u)\n", step, (int)err, deviceId_);
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
+        return false;
+    };
+
+    UInt32 enableOutput = 1;
+    OSStatus status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                           kAudioUnitScope_Output, 0, &enableOutput, sizeof(enableOutput));
+    if (status != noErr) return failUnit("enable output", status);
+
+    UInt32 disableInput = 0;
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Input, 1, &disableInput, sizeof(disableInput));
+    if (status != noErr) return failUnit("disable input", status);
+
+    AudioDeviceID selectedDevice = static_cast<AudioDeviceID>(deviceId_);
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice,
+                                  kAudioUnitScope_Global, 0, &selectedDevice, sizeof(selectedDevice));
+    if (status != noErr) return failUnit("set output device", status);
 
     // Set format: 48kHz mono float (mic audio from decoder)
     AudioStreamBasicDescription fmt = {};
@@ -163,20 +186,32 @@ bool AudioRender::start() {
     fmt.mBytesPerFrame = 4;
     fmt.mBytesPerPacket = 4;
 
-    AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                         kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
+    status = AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
+    if (status != noErr) return failUnit("set stream format", status);
 
     AURenderCallbackStruct callbackStruct;
     callbackStruct.inputProc = caRenderCallback;
     callbackStruct.inputProcRefCon = this;
-    AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback,
-                         kAudioUnitScope_Input, 0, &callbackStruct, sizeof(callbackStruct));
+    status = AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback,
+                                  kAudioUnitScope_Input, 0, &callbackStruct, sizeof(callbackStruct));
+    if (status != noErr) return failUnit("set render callback", status);
 
-    if (AudioUnitInitialize(au) != noErr) return false;
+    status = AudioUnitInitialize(au);
+    if (status != noErr) return failUnit("initialize", status);
 
+    audioUnit_ = au;
     running_ = true;
-    AudioOutputUnitStart(au);
-    printf("Audio render started (48kHz mono)\n");
+    status = AudioOutputUnitStart(au);
+    if (status != noErr) {
+        running_ = false;
+        AudioUnitUninitialize(au);
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
+        printf("AudioRender start failed: %d (device=%u)\n", (int)status, deviceId_);
+        return false;
+    }
+    printf("Audio render started (48kHz mono, device=%u)\n", deviceId_);
     return true;
 }
 

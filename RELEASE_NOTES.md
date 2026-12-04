@@ -10,7 +10,8 @@
 
 ### Upgrading from 0.3.0 or earlier
 
-- **Windows & Android:** upgrading from 0.3.0 or earlier requires a **one-time manual installation** because 0.3.1 standardized executable and release asset names (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`, `AudioBridge-Client-Android.apk`). Close the app, extract the full Windows ZIP over your existing folder (or install the Android APK directly) to preserve your settings and pairings; future updates from 0.3.1 onward will use in-app **App updates** as usual.
+- **Windows:** upgrading from 0.3.0 or earlier requires a **one-time manual installation** because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close AudioBridge, extract the full Windows ZIP over your existing folder to keep settings and pairings, **delete the obsolete `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any desktop/taskbar shortcuts. Future updates from 0.3.1 onward will use in-app **App updates** as usual.
+- **Android:** 0.3.0 installs can upgrade directly using **App updates** (this release also publishes a compatibility `AudioBridge-Android.apk` asset alongside `AudioBridge-Client-Android.apk`).
 - **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 via **App updates**.
 
 ## AudioBridge 0.3.0

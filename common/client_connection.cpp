@@ -78,10 +78,19 @@ ClientConnection::~ClientConnection() { disconnect(); }
 
 std::string ClientConnection::connect(const char* serverIp, int serverPort, const char* deviceName,
                                       const char* deviceId, const char* pskHex) {
-    cancelled_ = true;
+    return connectWithGeneration(serverIp, serverPort, deviceName, deviceId, pskHex, beginLifecycleOp());
+}
+
+std::string ClientConnection::connectWithGeneration(const char* serverIp, int serverPort, const char* deviceName,
+                                                    const char* deviceId, const char* pskHex, uint64_t generation) {
+    auto isCurrent = [&]() {
+        return lifecycleGeneration_.load(std::memory_order_acquire) == generation;
+    };
+    if (!isCurrent()) return "timeout";
     std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
-    disconnect();
-    cancelled_ = false;
+    if (!isCurrent()) return "timeout";
+    disconnectLocked();
+    if (!isCurrent()) return "timeout";
     const std::string name(deviceName ? deviceName : ""), id(deviceId ? deviceId : "");
     if (!SecurePairing::validField(name, 128) || !SecurePairing::validField(id, 128))
         return "error|Invalid device identity";
@@ -119,7 +128,7 @@ std::string ClientConnection::connect(const char* serverIp, int serverPort, cons
     bool accepted = false;
     bool heardFromServer = false;
     uint8_t packet[4096];
-    while (!cancelled_ && std::chrono::steady_clock::now() < deadline) {
+    while (isCurrent() && std::chrono::steady_clock::now() < deadline) {
         const int n = receiveFrom(socket_, packet, sizeof(packet), serverAddr_);
         if (n > 0) {
             heardFromServer = true;
@@ -150,7 +159,7 @@ std::string ClientConnection::connect(const char* serverIp, int serverPort, cons
         }
     }
     if (!accepted) {
-        if (!cancelled_ && !heardFromServer && isUnreachable(lastSendError) && !options_.unreachableHint.empty()) {
+        if (isCurrent() && !heardFromServer && isUnreachable(lastSendError) && !options_.unreachableHint.empty()) {
             AB_LOGE("[CONN] sendto failed: error=%d", lastSendError);
             return fail("error|" + options_.unreachableHint);
         }
@@ -163,7 +172,7 @@ std::string ClientConnection::connect(const char* serverIp, int serverPort, cons
     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     bool ready = false;
     retry = std::chrono::steady_clock::now();
-    while (!cancelled_ && std::chrono::steady_clock::now() < deadline) {
+    while (isCurrent() && std::chrono::steady_clock::now() < deadline) {
         if (!dtlsSession_->isEstablished()) {
             const int ret = dtlsSession_->continueHandshake();
             if (ret != 0 && ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -182,10 +191,15 @@ std::string ClientConnection::connect(const char* serverIp, int serverPort, cons
         const int n = receiveFrom(socket_, packet, sizeof(packet), serverAddr_);
         if (isDtlsRecord(packet, n)) dtlsSession_->pushReceivedData(packet, static_cast<size_t>(n));
     }
-    if (!ready || cancelled_) return fail("dtls_failed");
+    if (!ready || !isCurrent()) return fail("dtls_failed");
     dtlsActive_ = true;
     streamStart_ = std::chrono::steady_clock::now();
     lastServerPacket_ = streamStart_;
+    {
+        std::lock_guard<std::mutex> lock(pingMutex_);
+        pingPending_ = false;
+    }
+    rttMs_.store(0.0);
     sequence_ = 0;
     connected_ = true;
     micThread_ = std::thread(&ClientConnection::micSendLoop, this);
@@ -206,12 +220,26 @@ void ClientConnection::enqueueMic(const uint8_t* data, size_t length) {
 }
 
 void ClientConnection::disconnect() {
-    // Cancel an in-flight handshake before waiting for its owner. Receive
-    // deadlines are 100 ms, so teardown never frees a live TLS context.
-    cancelled_ = true;
+    disconnectWithGeneration(beginLifecycleOp());
+}
+
+void ClientConnection::disconnectWithGeneration(uint64_t generation) {
+    // Wait for any superseded in-flight handshake to unwind (100 ms receive timeouts),
+    // and skip teardown if an even newer connect/disconnect already took ownership.
     std::lock_guard<std::recursive_mutex> lifecycle(lifecycleMutex_);
+    if (lifecycleGeneration_.load(std::memory_order_acquire) != generation) return;
+    disconnectLocked();
+}
+
+void ClientConnection::disconnectLocked() {
     const bool wasConnected = connected_.exchange(false);
-    const bool hasResources = wasConnected || recvThread_.joinable() || socket_ != kNoSocket || dtlsSession_ != nullptr;
+    const bool hasResources = wasConnected || recvThread_.joinable() || micThread_.joinable() ||
+                              socket_ != kNoSocket || dtlsSession_ != nullptr;
+    {
+        std::lock_guard<std::mutex> lock(pingMutex_);
+        pingPending_ = false;
+    }
+    rttMs_.store(0.0);
     if (!hasResources) return;
 
     AB_LOGI("[CONN] Disconnecting (wasConnected=%d)...", wasConnected ? 1 : 0);
@@ -275,8 +303,11 @@ void ClientConnection::sendPing() {
     if (!connected_) return;
     uint8_t packet[HEADER_SIZE];
     writeHeader(packet, PACKET_PING, 0);
-    lastPingSent_ = std::chrono::steady_clock::now();
-    pingPending_ = true;
+    {
+        std::lock_guard<std::mutex> lock(pingMutex_);
+        lastPingSent_ = std::chrono::steady_clock::now();
+        pingPending_ = true;
+    }
     sendPacket(packet, sizeof(packet));
 }
 
@@ -406,15 +437,22 @@ void ClientConnection::processPacket(const uint8_t* data, int length) {
         break;
     }
 
-    case PACKET_PONG:
-        if (pingPending_) {
-            const double rtt = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - lastPingSent_).count();
-            pingPending_ = false;
+    case PACKET_PONG: {
+        double rtt = -1.0;
+        {
+            std::lock_guard<std::mutex> lock(pingMutex_);
+            if (pingPending_) {
+                rtt = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - lastPingSent_).count();
+                pingPending_ = false;
+            }
+        }
+        if (rtt >= 0.0) {
             const double previous = rttMs_.load();
             rttMs_.store(previous == 0.0 ? rtt : (previous * 0.7 + rtt * 0.3));
         }
         break;
+    }
 
     case PACKET_SETTINGS: {
         StreamSettings settings;

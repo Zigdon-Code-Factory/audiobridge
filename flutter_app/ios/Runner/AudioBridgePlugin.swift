@@ -111,6 +111,7 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       audioQueue.async {
         self.recoveryGeneration += 1
         self.captureWanted = false
+        ab_mic_set_muted(false)
         self.setSystemInputMuted(false)
         _ = try? self.applyAudio()
         DispatchQueue.main.async { result(nil) }
@@ -139,12 +140,13 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       let args = call.arguments as? [String: Any] ?? [:]
       let ip = args["ip"] as? String ?? ""
       let port = args["port"] as? Int ?? 4012
-      let deviceName = args["deviceName"] as? String ?? "AudioBridge"
+      let deviceName = args["deviceName"] as? String ?? "AudioBridge Client"
       let deviceId = args["deviceId"] as? String ?? ""
       let psk = args["pskHex"] as? String ?? ""
+      let gen = ab_begin_network_op()
       networkQueue.async {
         var reply = "error|Connection failed"
-        if let raw = ab_connect(ip, Int32(clamping: port), deviceName, deviceId, psk) {
+        if let raw = ab_connect_gen(ip, Int32(clamping: port), deviceName, deviceId, psk, gen) {
           reply = String(cString: raw)
           ab_free_string(raw)
         }
@@ -152,8 +154,9 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       }
 
     case "disconnect":
+      let gen = ab_begin_network_op()
       networkQueue.async {
-        ab_disconnect()
+        ab_disconnect_gen(gen)
         DispatchQueue.main.async { result(nil) }
       }
 
@@ -240,6 +243,7 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
         if !started {
           // Keep PC audio playing without the microphone.
           self.captureWanted = false
+          ab_mic_set_muted(false)
           self.setSystemInputMuted(false)
           _ = try? self.applyAudio()
         }
@@ -357,7 +361,7 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       guard let builtIn = inputs.first(where: { $0.portType == .builtInMic }) else {
         throw SessionError.noHandsetMic
       }
-      try? session.setPreferredInput(builtIn)
+      try session.setPreferredInput(builtIn)
     } else {
       // nil restores the system default (e.g. a wired headset mic) when no Bluetooth mic is used.
       let headset = useBluetoothMic ? inputs.first(where: { $0.portType == .bluetoothHFP }) : nil
@@ -389,7 +393,15 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
       let type = AVAudioSession.InterruptionType(rawValue: raw)
     else { return }
     // iOS stops the I/O unit during a phone call, Siri, an alarm, etc.
-    if type == .ended { recoverAudio(after: 0.2) }
+    if type == .began {
+      audioQueue.async {
+        self.recoveryGeneration += 1
+        ab_audio_halt()
+        self.sendMicState()
+      }
+    } else if type == .ended {
+      recoverAudio(after: 0.2)
+    }
   }
 
   @objc private func handleRouteChange(_ notification: Notification) {
@@ -408,10 +420,21 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
 
   /// Rebuilds the session and I/O unit after the system changed them, retrying for a while
   /// like the Android recorder's reopen loop. Any newer app request supersedes it.
-  private func recoverAudio(after delay: TimeInterval, attempt: Int = 0, onlyIfRouteChanged: Bool = false) {
+  private func recoverAudio(
+    after delay: TimeInterval,
+    attempt: Int = 0,
+    onlyIfRouteChanged: Bool = false,
+    generation fixedGeneration: Int? = nil
+  ) {
     audioQueue.async {
-      if attempt == 0 { self.recoveryGeneration += 1 }
-      let generation = self.recoveryGeneration
+      let generation: Int
+      if let fixed = fixedGeneration {
+        guard fixed == self.recoveryGeneration else { return }
+        generation = fixed
+      } else {
+        self.recoveryGeneration += 1
+        generation = self.recoveryGeneration
+      }
       self.audioQueue.asyncAfter(deadline: .now() + delay) {
         guard generation == self.recoveryGeneration, self.playbackWanted || self.captureWanted else { return }
         if onlyIfRouteChanged && self.routeSignature(AVAudioSession.sharedInstance()) == self.appliedRoute {
@@ -423,11 +446,12 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
         }
         NSLog("[AudioBridge] Audio recovery attempt \(attempt + 1) failed")
         if attempt < 10 {
-          // Keep PC audio playing while the microphone route recovers.
+          // Keep PC audio playing while the microphone route recovers; native micMuted_ stays intact.
           if self.captureWanted { _ = ab_audio_apply(self.playbackWanted, false) }
-          self.recoverAudio(after: 1.0, attempt: attempt + 1)
+          self.recoverAudio(after: 1.0, attempt: attempt + 1, generation: generation)
         } else if self.captureWanted {
           self.captureWanted = false
+          ab_mic_set_muted(false)
           self.setSystemInputMuted(false)
           _ = try? self.applyAudio()
         }
@@ -444,8 +468,12 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
     guard let base = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
       return nil
     }
-    let directory = base.appendingPathComponent("AudioBridge", isDirectory: true)
+    var directory = base.appendingPathComponent("AudioBridge", isDirectory: true)
     try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+    // Keep stored DTLS pairing keys out of iCloud / iTunes backups.
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? directory.setResourceValues(values)
     return directory.path
   }
 }

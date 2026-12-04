@@ -43,6 +43,12 @@ private:
     uint32_t deviceId_ = 0; // CoreAudio AudioDeviceID
     void* audioUnit_ = nullptr; // AudioComponentInstance (opaque to avoid header dep)
 
+    // Pre-allocated capture scratch buffer and persistent 480-frame accumulator (audio callback only).
+    static constexpr uint32_t kMaxCaptureFrames = 4096;
+    static constexpr uint32_t kChunkFrames = 480;
+    std::vector<float> captureScratch_;
+    std::vector<float> frameAccum_;
+
     // Resampling buffer for non-48kHz devices
     std::deque<float> resampleBuf_;
     double resamplePos_ = 0.0;
