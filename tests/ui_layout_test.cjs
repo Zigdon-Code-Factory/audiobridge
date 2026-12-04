@@ -186,7 +186,7 @@ function usedSelectedMicrophone(calls) { return calls.some(call => call[0] === '
         await page.waitForFunction(() => window.__state.peers.length === 0);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'pairedDevicesSummary');
         await page.locator('.peers-panel > summary').click();
-        await page.evaluate(() => { window.__state.voice.error = 'Model file is missing. Keep voice-models beside audiobridge.exe.'; window.__state.voice.previewError = 'Model unavailable. Original recording is still available.'; });
+        await page.evaluate(() => { window.__state.voice.error = 'Model file is missing. Keep voice-models beside audiobridge-server.exe.'; window.__state.voice.previewError = 'Model unavailable. Original recording is still available.'; });
         await inspect('08-error-state');
         assert.equal(await page.locator('#voiceNoise').isDisabled(), true);
         assert.equal(await page.locator('#effectsUnavailable').isVisible(), true);

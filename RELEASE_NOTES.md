@@ -1,4 +1,20 @@
-# AudioBridge 0.3.0
+# AudioBridge 0.3.1
+
+## New in 0.3.1
+
+- **iOS Client:** full native iPhone/iPad Flutter client backed by CoreAudio RemoteIO playback and microphone capture, shared C++ DTLS/Opus/PCM engine (`common/client_*`), manual PC-by-IP discovery, and persistent pairing.
+- **macOS Client:** full native macOS Flutter client (`AudioBridge Client.app`) wired directly to CoreAudio (`DefaultOutput` playback + `HALOutput` + `AudioConverterRef` microphone capture) with the same encrypted streaming, latency telemetry, and desktop controls experience.
+- **macOS Server fixes:** fixed Apple Silicon Opus 1.5.2 NEON builds, CoreAudio callback declarations, and UDP stream port binding in `audiobridge-server`.
+- **Standardized Client & Server naming:** standardized app titles, binaries, bundles, and release artifacts across all platforms (`AudioBridge Client` / `audiobridge-client`, `AudioBridge Server` / `audiobridge-server` / `audiobridge-server.exe`) while keeping bundle identifiers (`com.audiobridge.audiobridge`), pairings, and settings unchanged.
+- **Android build 17** upgrades build 16 using the existing signing identity.
+
+### Upgrading from 0.3.0 or earlier
+
+- **Windows:** upgrading from 0.3.0 or earlier requires a **one-time manual installation** because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close AudioBridge, extract the full Windows ZIP over your existing folder to keep settings and pairings, **delete the obsolete `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any desktop/taskbar shortcuts. Future updates from 0.3.1 onward will use in-app **App updates** as usual.
+- **Android:** 0.3.0 installs can upgrade directly using **App updates** (this release also publishes a compatibility `AudioBridge-Android.apk` asset alongside `AudioBridge-Client-Android.apk`).
+- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 via **App updates**.
+
+## AudioBridge 0.3.0
 
 ## New in 0.3.0
 

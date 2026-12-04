@@ -15,12 +15,12 @@ inline std::string linuxHtml(){
     replaceAll(html,"Windows default","System default");
     replaceAll(html,"Windows privacy settings","Linux sound and application permission settings");
     replaceAll(html,"Windows microphone access","Linux microphone permissions");
-    replaceAll(html,"AudioBridge / Windows","AudioBridge / Linux");
+    replaceAll(html,"AudioBridge Server / Windows","AudioBridge Server / Linux");
     replaceAll(html,"This updates Windows only; your phone has its own update button.","This updates a user-owned Linux server bundle only; packaged installs use your package manager.");
     replaceAll(html,"The complete Windows release","The matching Linux server bundle");
     replaceAll(html,"installed drivers","system audio configuration");
     replaceAll(html,"onnxruntime.dll","lib/libonnxruntime.so.1");
-    replaceAll(html,"audiobridge.exe","audiobridge-server");
+    replaceAll(html,"audiobridge-server.exe","audiobridge-server");
     replaceAll(html,"DirectML","Linux GPU provider");
     replaceAll(html,"<div class=\"model-table-wrap\">","<p class=\"route-note\">GPU variants require a GPU-enabled ONNX Runtime (CUDA or ROCm/MIGraphX). Model timing recommendations are from the Windows baseline; measure Linux performance on your hardware.</p><div class=\"model-table-wrap\">");
     replaceAll(html,"Wi-Fi voice priority","DSCP EF voice priority");

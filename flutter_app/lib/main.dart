@@ -19,7 +19,7 @@ class AudioBridgeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AudioBridge',
+      title: 'AudioBridge Client',
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF7C4DFF),
         useMaterial3: true,
@@ -107,7 +107,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   String _serverMac = '';
   double _latencyMs = 0.0;
   String _deviceId = '';
-  String _deviceName = 'AudioBridge';
+  String _deviceName = 'AudioBridge Client';
   bool _isRecording = false; // Includes an open mic request waiting for a route.
   bool _micWaiting = false;
   // Soft mute from a headset tap or the notification: the mic keeps running but sends silence.
@@ -157,6 +157,10 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   int _nowPlayingDurationMs = 0;
 
   RawDatagramSocket? _discoverySocket;
+  // PCs added by IP address. iOS cannot broadcast without Apple's multicast entitlement,
+  // so it finds PCs by probing these and recently used addresses directly.
+  final Set<String> _manualHosts = {};
+  bool _discoveryReopening = false;
   Timer? _discoveryTimer;
   Timer? _keepaliveTimer;
   Timer? _timeoutTimer;
@@ -267,10 +271,14 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
           break;
 
         case 'onPairPending':
-          // Pair pending notification from native connect thread. A cancelled
-          // Linux attempt must not reopen the pairing screen.
-          if (_linux && _state != ConnectionState_.connecting &&
-              _state != ConnectionState_.pairPending) {
+          // Pair pending notification from native connect thread. A cancelled or
+          // already-established attempt must not hijack the UI state on any platform.
+          if (_state == ConnectionState_.disconnecting ||
+              _state == ConnectionState_.disconnectFailed ||
+              _state == ConnectionState_.connected ||
+              ((_linux || _connectionEpoch > 0) &&
+                  _state != ConnectionState_.connecting &&
+                  _state != ConnectionState_.pairPending)) {
             break;
           }
           if (mounted) {
@@ -354,9 +362,14 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   // --- Persistence ---
 
   Future<Directory> get _appDir async {
-    final path = _linux
-        ? await _channel.invokeMethod<String>('getAppDirectory')
-        : '/data/data/com.audiobridge.audiobridge/files';
+    // Linux and Apple platforms provide a writable app directory from native code.
+    String? path;
+    if (_linux || Platform.isIOS || Platform.isMacOS) {
+      path = await _channel.invokeMethod<String>('getAppDirectory');
+    }
+    if ((path == null || path.isEmpty) && !Platform.isIOS) {
+      path = '/data/data/com.audiobridge.audiobridge/files';
+    }
     if (path == null || path.isEmpty) throw StateError('App data directory unavailable');
     final dir = Directory(path);
     if (!await dir.exists()) await dir.create(recursive: true);
@@ -590,47 +603,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     final epoch = ++_discoveryEpoch;
 
     try {
-      final socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        0,
-        reuseAddress: true,
-      );
-      if (!mounted || epoch != _discoveryEpoch) {
-        socket.close();
-        return;
-      }
-      _discoverySocket = socket;
-      socket.broadcastEnabled = true;
-
-      socket.listen((event) {
-        if (!mounted || epoch != _discoveryEpoch) return;
-        if (event == RawSocketEvent.read) {
-          final datagram = socket.receive();
-          if (datagram != null) {
-            final msg = String.fromCharCodes(datagram.data);
-            if (msg.startsWith('AB_OFFER|')) {
-              final parts = msg.split('|');
-              if (parts.length >= 3 && (_discoveryTarget == null || datagram.address.address == _discoveryTarget)) {
-                final name = parts[1];
-                final port = int.tryParse(parts[2]) ?? 4012;
-                if (port < 1 || port > 65535) return;
-                final mac = parts.length >= 4 ? parts[3] : '';
-                final ip = datagram.address.address;
-
-                _discoveredServers[mac.isNotEmpty ? mac : ip] = _DiscoveredServer(
-                  name: name,
-                  ip: ip,
-                  port: port,
-                  mac: mac,
-                );
-
-                _updateKnownServerStatus(name, mac, ip, port);
-                setState(() {});
-              }
-            }
-          }
-        }
-      });
+      if (await _openDiscoverySocket(epoch) == null) return;
 
       _sendDiscovery();
       _discoveryTimer = Timer.periodic(
@@ -643,7 +616,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
           _stopDiscovery();
           setState(() {
             _state = ConnectionState_.disconnected;
-            _statusMessage = 'Scan timed out';
+            _statusMessage = Platform.isIOS
+                ? 'Scan timed out. If your PC was not found, use Add PC by IP address.'
+                : 'Scan timed out';
           });
         }
       });
@@ -674,43 +649,186 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     }
   }
 
+  Future<RawDatagramSocket?> _openDiscoverySocket(int epoch) async {
+    final socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      0,
+      reuseAddress: true,
+    );
+    if (!mounted || epoch != _discoveryEpoch) {
+      socket.close();
+      return null;
+    }
+    _discoverySocket = socket;
+    socket.broadcastEnabled = !Platform.isIOS;
+
+    socket.listen((event) {
+      if (!mounted || epoch != _discoveryEpoch) return;
+      if (event == RawSocketEvent.read) {
+        final datagram = socket.receive();
+        if (datagram != null) {
+          final msg = String.fromCharCodes(datagram.data);
+          if (msg.startsWith('AB_OFFER|')) {
+            final parts = msg.split('|');
+            if (parts.length >= 3 && (_discoveryTarget == null || datagram.address.address == _discoveryTarget)) {
+              final name = parts[1];
+              final port = int.tryParse(parts[2]) ?? 4012;
+              if (port < 1 || port > 65535) return;
+              final mac = parts.length >= 4 ? parts[3] : '';
+              final ip = datagram.address.address;
+
+              _discoveredServers[mac.isNotEmpty ? mac : ip] = _DiscoveredServer(
+                name: name,
+                ip: ip,
+                port: port,
+                mac: mac,
+              );
+
+              _updateKnownServerStatus(name, mac, ip, port);
+              setState(() {});
+            }
+          }
+        }
+      }
+    }, onError: (Object _) {
+      // A refused send closes the socket (for example before iOS Local Network access
+      // is granted). The next probe round opens a new one.
+    }, onDone: () {
+      if (identical(_discoverySocket, socket)) _discoverySocket = null;
+    });
+    return socket;
+  }
+
   Future<void> _sendDiscovery() async {
-    final sock = _discoverySocket;
-    if (sock == null) return;
+    var sock = _discoverySocket;
+    if (sock == null) {
+      if (_state != ConnectionState_.discovering || _discoveryReopening) return;
+      _discoveryReopening = true;
+      try {
+        sock = await _openDiscoverySocket(_discoveryEpoch);
+      } catch (_) {
+        return;
+      } finally {
+        _discoveryReopening = false;
+      }
+      if (sock == null) return;
+    }
     final data = Uint8List.fromList('AB_DISCOVER'.codeUnits);
     final manualTarget = _discoveryTarget;
     if (manualTarget != null) {
       try { sock.send(data, InternetAddress(manualTarget), 4011); } catch (_) {}
       return;
     }
-    final targets = <String>{'255.255.255.255'};
+    final targets = <String>{};
 
-    try {
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLinkLocal: false,
-      );
-      for (final iface in interfaces) {
-        for (final addr in iface.addresses) {
-          final parts = addr.address.split('.');
-          if (parts.length == 4 && parts[0] != '127') {
-            targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+    // iOS rejects broadcast sends without Apple's multicast entitlement, and a rejected
+    // send closes the socket, so iOS only probes known and manually added addresses.
+    if (!Platform.isIOS) {
+      targets.add('255.255.255.255');
+      try {
+        final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+          includeLinkLocal: false,
+        );
+        for (final iface in interfaces) {
+          for (final addr in iface.addresses) {
+            final parts = addr.address.split('.');
+            if (parts.length == 4 && parts[0] != '127') {
+              targets.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     for (final s in _knownServers) {
       if (s.lastIp.isNotEmpty) {
         targets.add(s.lastIp);
       }
     }
+    targets.addAll(_manualHosts);
 
     for (final host in targets) {
       try {
         sock.send(data, InternetAddress(host), 4011);
       } catch (_) {}
     }
+  }
+
+  void _onScanPressed() {
+    // Without broadcast, an iOS scan with no known address has nothing to probe.
+    final hasProbeTargets =
+        _manualHosts.isNotEmpty || _knownServers.any((s) => s.lastIp.isNotEmpty);
+    if (Platform.isIOS && _state != ConnectionState_.discovering && !hasProbeTargets) {
+      _showAddServerDialog();
+      return;
+    }
+    _startDiscovery();
+  }
+
+  Future<void> _addManualServer(String ip) async {
+    _manualHosts.add(ip);
+    if (_state == ConnectionState_.discovering) {
+      await _sendDiscovery();
+    } else {
+      await _startDiscovery();
+    }
+  }
+
+  void _showAddServerDialog() {
+    final controller = TextEditingController();
+    String? addressError;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (context, updateDialog) {
+        void submit() {
+          final address = InternetAddress.tryParse(controller.text.trim());
+          if (address == null || address.type != InternetAddressType.IPv4) {
+            updateDialog(() => addressError = 'Enter an IPv4 address, such as 192.168.1.20.');
+            return;
+          }
+          Navigator.pop(ctx);
+          _addManualServer(address.address);
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('Add PC by IP address'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                Platform.isIOS
+                    ? 'iPhone cannot scan the whole network. On the PC, run ipconfig (or check network settings) '
+                      'and enter the IPv4 address of its Wi-Fi or Ethernet adapter.'
+                    : 'Enter the IPv4 address of the PC running AudioBridge Server on your local network.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => submit(),
+                onChanged: (_) {
+                  if (addressError != null) updateDialog(() => addressError = null);
+                },
+                decoration: InputDecoration(
+                  labelText: 'PC IP address',
+                  hintText: '192.168.1.20',
+                  errorText: addressError,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(onPressed: submit, child: const Text('Find PC')),
+          ],
+        );
+      }),
+    );
   }
 
   void _stopDiscovery() {
@@ -757,7 +875,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     try {
       // Don't pair with an empty identity if the user clicks Connect before
       // asynchronous storage initialization completes.
-      if (_linux) {
+      if (_linux ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS) {
         await _initialization;
         if (!mounted || epoch != _connectionEpoch) return;
         if (_deviceId.isEmpty || _deviceId == 'unknown') {
@@ -1152,7 +1272,11 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               ? 'Could not confirm microphone $operation. State is unknown. Stop microphone to confirm it is off, or disconnect.'
               : actual == requestedState
               ? '$_micStatus Current state verified after a request error.'
-              : error is PlatformException && (error.code == 'NO_HANDSET_MIC' || error.code == 'HANDSET_MIC_FAILED' || (_linux && error.message != null))
+              : error is PlatformException &&
+                      (error.code == 'NO_HANDSET_MIC' ||
+                          error.code == 'HANDSET_MIC_FAILED' ||
+                          error.code == 'NO_BLUETOOTH_MIC' ||
+                          (_linux && error.message != null))
               ? 'Could not start $_localMic. ${error.message} Choose another source or retry.'
               : 'Could not $operation $_localMic. Current microphone: ${_isRecording ? 'On' : 'Off'}. ${_isRecording ? 'Retry stopping, or disconnect.' : 'You can retry starting it.'}';
         });
@@ -1370,7 +1494,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
         final actual = _applyMicState(audio);
         _micUnknown = actual is! bool || _micStartsPending > 0;
         _state = ConnectionState_.disconnectFailed;
-        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, ${_linux ? 'close the AudioBridge window' : 'stop AudioBridge from Android app settings'}.';
+        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, ${_linux ? 'close the AudioBridge Client window' : (Platform.isMacOS ? 'quit AudioBridge Client' : (Platform.isIOS ? 'close AudioBridge Client from the app switcher' : 'stop AudioBridge Client from Android app settings'))}.';
       });
     }
   }
@@ -1451,8 +1575,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('AudioBridge · 0.3.0'),
-        actions: [if (!_linux) IconButton(
+        title: const Text('AudioBridge Client · 0.3.1'),
+        // The in-app updater installs APKs on Android only.
+        actions: [if (defaultTargetPlatform == TargetPlatform.android) IconButton(
           tooltip: 'App updates',
           icon: const Icon(Icons.system_update_rounded),
           onPressed: () => showDialog<void>(context: context, builder: (context) => AppUpdateDialog(
@@ -1866,7 +1991,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  'AudioBridge',
+                  'AudioBridge Client',
                   style: Theme.of(
                     context,
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
@@ -1948,7 +2073,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               child: FilledButton.icon(
                 onPressed: (isConnecting || isPairPending)
                     ? null
-                    : () => _startDiscovery(),
+                    : _onScanPressed,
                 icon: reduceMotion && (isScanning || isConnecting)
                     ? Icon(
                         isScanning
@@ -2021,6 +2146,17 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
                 style: Theme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+
+          if ((Platform.isIOS || Platform.isMacOS) && !isConnecting && !isPairPending)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton.icon(
+                key: const ValueKey('addServerByIp'),
+                onPressed: _showAddServerDialog,
+                icon: const Icon(Icons.add_link_rounded),
+                label: const Text('Add PC by IP address'),
               ),
             ),
 

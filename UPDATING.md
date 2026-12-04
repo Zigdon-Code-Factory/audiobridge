@@ -11,14 +11,16 @@
   version. No silent installation, uninstall, or pairing reset is performed.
 - **Windows:** use **App updates** at the bottom of the window. **Update now**
   confirms the audio interruption, downloads the complete runtime, verifies it,
-  closes AudioBridge normally, replaces runtime files, and restarts it. Keep
-  `audiobridge-updater.exe` next to `audiobridge.exe`; install the entire ZIP,
+  closes AudioBridge Server normally, replaces runtime files, and restarts it. Keep
+  `audiobridge-updater.exe` next to `audiobridge-server.exe`; install the entire ZIP,
   not just the main executable. Use a user-writable application folder.
 - **Linux server:** use **App updates** in a user-owned portable CPU bundle.
   The matching distro archive is verified, staged and swapped while XDG
   settings and pairings remain separate. GPU/custom installs, package-managed
   installations and the Linux Flutter receiver must be upgraded manually.
-- **Windows 0.2.7 through 0.2.9** can install 0.3.0 using **App updates**. **Windows 0.2.6 and earlier** require one manual ZIP installation because their updaters reject the model filenames introduced in 0.2.7. Close the app and extract the full Windows ZIP over the existing installation to retain settings and pairings.
+- **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, extract the full Windows ZIP over your existing folder to retain settings and pairings, **delete the old `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any pinned shortcuts. Future releases from 0.3.1 onward can use **App updates** as usual.
+- **Android 0.3.0** can upgrade to 0.3.1 via **App updates** because 0.3.1 publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
+- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 using **App updates**.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
   microphone driver, VB-CABLE, Windows defaults, or another device's permissions.
@@ -58,9 +60,9 @@ closing AudioBridge and confirming the update succeeded.
 
 ## Versioning and signing
 
-The public release is **0.3.0**, following the 0.2.0 overhaul. Intermediate local
-builds used `1.0.x` display names. Android 0.3.0 has
-`versionCode` **16**, higher than the previous build 15, so changing the display
+The public release is **0.3.1**, following the 0.2.0 overhaul. Intermediate local
+builds used `1.0.x` display names. Android 0.3.1 has
+`versionCode` **17**, higher than the previous build 16, so changing the display
 version does not require uninstalling or clearing app data. Future releases must
 increase both the semantic version and Android build number.
 
@@ -86,8 +88,9 @@ an initial manual download may trigger SmartScreen.
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
-   create a GitHub release with `AudioBridge-Android.apk`,
-   `AudioBridge-Windows-x64.zip`, the Linux archives and `SHA256SUMS.txt`.
+   create a GitHub release with `AudioBridge-Client-Android.apk` (and the 0.3.1
+   compatibility copy `AudioBridge-Android.apk`), `AudioBridge-Server-Windows-x64.zip`,
+   the Linux archives and `SHA256SUMS.txt`.
    Use `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` for
    CPU bundles and `audiobridge-client-{arch,debian-12,ubuntu-24.04}-x64.tar.gz`
    for receivers. Include every published asset in the checksum manifest.

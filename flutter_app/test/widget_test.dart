@@ -19,7 +19,7 @@ void main() {
     });
     await tester.pumpWidget(const AudioBridgeApp());
     await tester.pump();
-    expect(find.text('AudioBridge'), findsWidgets);
+    expect(find.text('AudioBridge Client'), findsWidgets);
     expect(find.text('Scan for Servers'), findsOneWidget);
     expect(calls, contains('requestPermissions'));
     await tester.pumpWidget(const SizedBox.shrink());

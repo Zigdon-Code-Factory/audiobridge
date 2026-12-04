@@ -16,7 +16,7 @@ static constexpr char modelPathPattern[] =
     "voice-models/(?!(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9_-]{0,95}\\.onnx";
 
 static const std::vector<std::string> requiredFiles = {
-    "audiobridge.exe", "audiobridge-updater.exe", "onnxruntime.dll",
+    "audiobridge-server.exe", "audiobridge-updater.exe", "onnxruntime.dll",
     "voice-models/deepfilternet3_streaming.onnx", "voice-models/fastenhancer_l.onnx",
     "voice-models/fastenhancer_zoom_ft_v5.onnx", "voice-models/fastenhancer_zoom_ft_v5_dml.onnx",
     "voice-models/garble_v6_distilled_streaming.onnx",
@@ -47,7 +47,7 @@ std::optional<Release> parseRelease(const std::string& json, const std::string& 
     std::optional<Release> result;
     for (const auto& value : root.GetNamedArray(L"assets")) {
         const auto asset = value.GetObject();
-        if (asset.GetNamedString(L"name") != L"AudioBridge-Windows-x64.zip") continue;
+        if (asset.GetNamedString(L"name") != L"AudioBridge-Server-Windows-x64.zip") continue;
         if (result) throw std::runtime_error("Duplicate release download");
         Release release;
         release.version = version;
@@ -57,7 +57,7 @@ std::optional<Release> parseRelease(const std::string& json, const std::string& 
         if (size < 1 || size > 300 * 1024 * 1024 || size != static_cast<uint64_t>(size) ||
             !std::regex_match(digest, std::regex("sha256:[0-9a-f]{64}")))
             throw std::runtime_error("Release has no verified download");
-        if (release.url != "https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/" + tag + "/AudioBridge-Windows-x64.zip")
+        if (release.url != "https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/" + tag + "/AudioBridge-Server-Windows-x64.zip")
             throw std::runtime_error("Unexpected release download");
         release.size = static_cast<uint64_t>(size);
         release.sha256 = digest.substr(7);
@@ -183,7 +183,7 @@ void applyBundle(const std::filesystem::path& source, const std::filesystem::pat
             } catch (...) { restored = false; }
         }
         if (!restored) throw std::runtime_error("Update failed and rollback was incomplete. Restore the files from the update backup before restarting.");
-        throw std::runtime_error("Update failed. The previous runtime files were restored; close other AudioBridge instances and retry.");
+        throw std::runtime_error("Update failed. The previous runtime files were restored; close other AudioBridge Server instances and retry.");
     }
 }
 
@@ -218,7 +218,7 @@ void extractBundle(const std::filesystem::path& archive, const std::filesystem::
         L"$archive=[IO.Compression.ZipFile]::OpenRead(" + literal(archive.wstring()) + L"); $root=" + literal(destination.wstring()) + L"; "
         L"try { $total=0L; $seen=@{}; foreach($entry in $archive.Entries) { $name=$entry.FullName; "
         L"if($name.EndsWith('/')){continue}; if($name.Contains('\\') -or $name -match '(^|/)\\.\\.?(/|$)' -or $name -match '[. ](/|$)'){throw 'Unsafe update entry'}; "
-        L"if($name -cnotmatch '^(audiobridge\\.exe|audiobridge-updater\\.exe|onnxruntime\\.dll|onnxruntime_providers_shared\\.dll|DirectML\\.dll|msvcp140(?:_1)?\\.dll|vcruntime140(?:_1)?\\.dll|" + modelPattern +
+        L"if($name -cnotmatch '^(audiobridge-server\\.exe|audiobridge-updater\\.exe|onnxruntime\\.dll|onnxruntime_providers_shared\\.dll|DirectML\\.dll|msvcp140(?:_1)?\\.dll|vcruntime140(?:_1)?\\.dll|" + modelPattern +
         L"|README\\.md|VOICE_EFFECTS\\.md|DEVICE_PERMISSIONS\\.md|UPDATING\\.md|licenses/[A-Za-z0-9_. /-]+)$'){throw 'Unexpected update entry'}; "
         L"if($seen.ContainsKey($name)){throw 'Duplicate update entry'}; $seen[$name]=$true; $total+=$entry.Length; if($total -gt 600MB -or $seen.Count -gt 100){throw 'Update too large'}; "
         L"$path=Join-Path $root $name; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))|Out-Null; "

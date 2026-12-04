@@ -89,6 +89,20 @@ and metadata fan-out, per-client sequence numbers, pause isolation, pending
 pairing while audio continues, slot limits, wrong-key isolation, microphone
 ownership/handoff, individual disconnect/revocation and timeout isolation.
 
+`client_audio_test` and, on Windows, `client_connection_test` cover the phone
+apps' shared client code (`common/client_*.h` and `common/client_connection.cpp`),
+which the Android and iOS apps both compile. The audio test is built when the Opus
+checkout at `windows/build/_deps/opus-src` exists (or `-DOPUS_SOURCE_DIR=...`). It
+checks settings parsing, sample-exact PCM playback across differently sized device
+callbacks, reordering and duplicates, mute and volume, the underrun fade,
+malformed-packet rejection, real Opus decoding and microphone packetization. The
+connection test pairs the shared client with the production server on ephemeral
+ports and verifies the comparison code, settings, audio, metadata and
+desktop-control delivery, ping, microphone upload, disconnect, wrong-key rejection,
+saved-key reconnect, revocation, server shutdown, and the 5-second timeout when a
+PC stops answering. Neither test opens an audio device; Oboe and RemoteIO still need
+a phone.
+
 For a manual soak alongside a physical phone, build `lan_stream_probe` and run:
 
 ```powershell

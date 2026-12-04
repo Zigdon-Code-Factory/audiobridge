@@ -1,0 +1,2 @@
+# Xcode runs these with /bin/sh on macOS; CRLF line endings would break them.
+*.sh text eol=lf

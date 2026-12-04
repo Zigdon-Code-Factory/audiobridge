@@ -142,7 +142,6 @@ int main(int argc,char** argv) {
     ServerGui gui;
     if (!gui.initialize(computerName)) {
         fprintf(stderr, "%s\n", "Failed to create GUI window.\nEnsure GTK 3 and WebKitGTK are installed.");
-
         return 1;
     }
 

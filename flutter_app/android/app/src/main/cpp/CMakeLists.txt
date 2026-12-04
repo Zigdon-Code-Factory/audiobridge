@@ -40,6 +40,7 @@ set(COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../common)
 
 add_library(native_audio SHARED
     native_audio.cpp
+    ${COMMON_DIR}/client_connection.cpp
     ${COMMON_DIR}/dtls_session.cpp
 )
 

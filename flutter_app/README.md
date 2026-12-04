@@ -1,15 +1,16 @@
-# AudioBridge Flutter Receiver
+# AudioBridge Client (Flutter)
 
-The same Flutter client supports Android and Linux desktop. For Arch, Debian,
-Ubuntu, build instructions, audio routing, and tests, see [Linux client](linux/README.md).
+The same Flutter client supports **Android**, **iOS**, **macOS**, and **Linux** desktop.
+- For Arch, Debian, and Ubuntu build instructions, audio routing, and tests, see [Linux client](linux/README.md).
+- For iPhone/iPad build instructions, see [iOS client](ios/README.md).
 
-## Android receiver
+## Android Client
 
-Discovers and connects to an AudioBridge Windows server on the local network, receiving Opus-encoded audio over UDP and playing it back with ultra-low latency via Oboe.
+Discovers and connects to an AudioBridge Server on the local network, receiving Opus-encoded or PCM audio over UDP and playing it back with ultra-low latency via Oboe (Android), CoreAudio RemoteIO (iOS), CoreAudio DefaultOutput/HALOutput (macOS), or PipeWire/PulseAudio (Linux).
 
 ## Requirements
 
-- Flutter 3.22+ with Android SDK
+- Flutter 3.29+ (Dart SDK `^3.7.2`) with Android SDK / Xcode (for iOS/macOS)
 - Android NDK (installed via Flutter — `flutter doctor` will verify)
 - Android device or emulator running API 27+ (recommended for low-latency AAudio)
   - API 21+ is supported but falls back to OpenSL ES with higher latency
@@ -17,11 +18,16 @@ Discovers and connects to an AudioBridge Windows server on the local network, re
 ## Architecture
 
 ```
-UDP Discovery (4011) → AB_CONNECT (4012) → Opus packets → JNI → native_audio.cpp
-                                                                    ├── Opus decode
-                                                                    ├── Adaptive jitter buffer (10-30ms)
-                                                                    └── Oboe exclusive low-latency output
+UDP Discovery (4011) → AB_CONNECT2 pairing + DTLS (4012) → encrypted Opus/PCM packets
+  common/client_connection.cpp   pairing, DTLS, receive loop, control and mic upload
+  common/client_playback.h       Opus/PCM decode, jitter buffer, real-time render
+  common/client_mic.h            microphone Opus encoding
+  android/app/src/main/cpp/native_audio.cpp   Oboe streams + JNI
 ```
+
+The `common/client_*` code is shared with the iOS app (`ios/native/audiobridge_ios.cpp`
+supplies RemoteIO instead of Oboe), so protocol and jitter-buffer changes apply to both.
+Its host tests are `tests/client_audio_test.cpp` and `tests/client_connection_test.cpp`.
 
 ## Build & Run
 

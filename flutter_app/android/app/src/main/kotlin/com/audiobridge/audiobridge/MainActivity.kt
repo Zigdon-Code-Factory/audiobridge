@@ -60,6 +60,8 @@ class MainActivity : FlutterActivity() {
     }
 
     // Existing native methods
+    private external fun nativeRegisterActivity()
+    private external fun nativeUnregisterActivity()
     private external fun nativeStartAudio(): Boolean
     private external fun nativeStopAudio()
     private external fun nativeFeedAudio(data: ByteArray)
@@ -77,10 +79,16 @@ class MainActivity : FlutterActivity() {
     private external fun nativeGetInputPeakLevel(): Float
 
     // New ConnectionManager native methods
+    private external fun nativeBeginNetworkOp(): Long
+    private external fun nativeCurrentNetworkOp(): Long
     private external fun nativeConnect(serverIp: String, serverPort: Int,
                                        deviceName: String, deviceId: String,
                                        pskHex: String): String
+    private external fun nativeConnectGen(serverIp: String, serverPort: Int,
+                                          deviceName: String, deviceId: String,
+                                          pskHex: String, generation: Long): String
     private external fun nativeDisconnect()
+    private external fun nativeDisconnectGen(generation: Long)
     private external fun nativeSendControl(cmd: Int)
     private external fun nativeSendDesktopControl(request: Int, revision: Int, command: Int, value: Int): Boolean
     private external fun nativeSendKeepalive()
@@ -89,12 +97,15 @@ class MainActivity : FlutterActivity() {
     private external fun nativeIsConnected(): Boolean
     private external fun nativeIsDtlsActive(): Boolean
 
-    // Called from native recv thread via JNI to notify Dart of events
+    // Called from native recv/connect threads via JNI to notify Dart of events
     @Suppress("unused")
-    fun onNativeEvent(method: String, data: String) {
+    fun onNativeEvent(generation: Long, method: String, data: String) {
         runOnUiThread {
+            if (generation != 0L && generation != nativeCurrentNetworkOp()) return@runOnUiThread
             try {
-                (instanceChannel ?: methodChannel)?.invokeMethod(method, data)
+                // The native callback can have pinned the previous activity
+                // just before a replacement registered. Use the current channel.
+                methodChannel?.invokeMethod(method, data)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to invoke Dart method '$method': ${e.message}")
             }
@@ -299,6 +310,7 @@ class MainActivity : FlutterActivity() {
         instanceChannel = channel
         methodChannel = channel
         activeInstance = this
+        nativeRegisterActivity()
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -545,20 +557,23 @@ class MainActivity : FlutterActivity() {
                     val args = call.arguments as? Map<String, Any>
                     val ip = args?.get("ip") as? String ?: ""
                     val port = args?.get("port") as? Int ?: 4012
-                    val devName = args?.get("deviceName") as? String ?: "AudioBridge"
+                    val devName = args?.get("deviceName") as? String ?: "AudioBridge Client"
                     val devId = args?.get("deviceId") as? String ?: ""
                     val psk = args?.get("pskHex") as? String ?: ""
 
-                    // Run nativeConnect on a background thread since it blocks
+                    // Reserve the lifecycle token synchronously on the UI thread so a
+                    // subsequent disconnect always cancels this attempt regardless of thread scheduling.
+                    val generation = nativeBeginNetworkOp()
                     Thread {
-                        val connectResult = nativeConnect(ip, port, devName, devId, psk)
+                        val connectResult = nativeConnectGen(ip, port, devName, devId, psk, generation)
                         runOnUiThread {
                             result.success(connectResult)
                         }
                     }.start()
                 }
                 "disconnect" -> {
-                    nativeDisconnect()
+                    val generation = nativeBeginNetworkOp()
+                    nativeDisconnectGen(generation)
                     result.success(null)
                 }
                 "sendControl" -> {
@@ -616,6 +631,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        nativeUnregisterActivity()
         recordingSeq.incrementAndGet()
         appUpdater?.close()
         val isActive = activeInstance === this || activeInstance == null
@@ -649,6 +665,7 @@ class MainActivity : FlutterActivity() {
         if (instanceChannel != null) {
             methodChannel = instanceChannel
             activeInstance = this
+            nativeRegisterActivity()
             AudioForegroundService.refreshMic(replay = true)
         }
         appUpdater?.onResume()

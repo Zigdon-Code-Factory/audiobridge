@@ -1,8 +1,36 @@
 #include "audio_render.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+
+static constexpr OSStatus kRenderConverterNoMoreInput = 0x6E6D6F72; // 'nmor'
+
+struct RenderConverterInput {
+    const float* data = nullptr;
+    UInt32 framesRemaining = 0;
+};
+
+static OSStatus caRenderConverterProc(AudioConverterRef, UInt32* ioNumberDataPackets,
+                                      AudioBufferList* ioData, AudioStreamPacketDescription**,
+                                      void* userData) {
+    auto* st = static_cast<RenderConverterInput*>(userData);
+    if (st->framesRemaining == 0) {
+        *ioNumberDataPackets = 0;
+        return kRenderConverterNoMoreInput;
+    }
+    const UInt32 toProvide = std::min(*ioNumberDataPackets, st->framesRemaining);
+    ioData->mNumberBuffers = 1;
+    ioData->mBuffers[0].mNumberChannels = 1;
+    ioData->mBuffers[0].mDataByteSize = toProvide * static_cast<UInt32>(sizeof(float));
+    ioData->mBuffers[0].mData = const_cast<float*>(st->data);
+    st->data += toProvide;
+    st->framesRemaining -= toProvide;
+    *ioNumberDataPackets = toProvide;
+    return noErr;
+}
 
 static std::wstring utf8ToWide(const std::string& s) {
     std::wstring ws;
@@ -108,28 +136,39 @@ void AudioRender::cleanup() {
         AudioComponentInstanceDispose(au);
         audioUnit_ = nullptr;
     }
+    std::lock_guard<std::mutex> lock(bufferMutex_);
+    if (converter_) {
+        AudioConverterDispose(converter_);
+        converter_ = nullptr;
+    }
+    audioBuffer_.clear();
 }
 
-static OSStatus caRenderCallback(void* inRefCon,
-                                  AudioUnitRenderActionFlags* ioActionFlags,
-                                  const AudioTimeStamp* inTimeStamp,
-                                  UInt32 inBusNumber,
-                                  UInt32 inNumberFrames,
-                                  AudioBufferList* ioData) {
+OSStatus caRenderCallback(void* inRefCon,
+                          AudioUnitRenderActionFlags* ioActionFlags,
+                          const AudioTimeStamp* inTimeStamp,
+                          UInt32 inBusNumber,
+                          UInt32 inNumberFrames,
+                          AudioBufferList* ioData) {
     AudioRender* render = (AudioRender*)inRefCon;
+    if (!ioData || ioData->mNumberBuffers < 1 || !ioData->mBuffers[0].mData) return noErr;
 
     float* outBuf = (float*)ioData->mBuffers[0].mData;
-    uint32_t outFrames = inNumberFrames;
+    const uint32_t outChannels = std::max<uint32_t>(1, render->outFmt_.mChannelsPerFrame);
+    const size_t neededSamples = static_cast<size_t>(inNumberFrames) * outChannels;
+    const size_t capSamples = ioData->mBuffers[0].mDataByteSize / sizeof(float);
+    const size_t samples = std::min(neededSamples, capSamples);
 
     std::lock_guard<std::mutex> lock(render->bufferMutex_);
 
-    if (render->audioBuffer_.size() >= outFrames) {
-        memcpy(outBuf, render->audioBuffer_.data(), outFrames * sizeof(float));
+    if (render->audioBuffer_.size() >= samples) {
+        memcpy(outBuf, render->audioBuffer_.data(), samples * sizeof(float));
         render->audioBuffer_.erase(render->audioBuffer_.begin(),
-                                    render->audioBuffer_.begin() + outFrames);
+                                    render->audioBuffer_.begin() + static_cast<ptrdiff_t>(samples));
     } else {
         // Underrun — output silence
-        memset(outBuf, 0, outFrames * sizeof(float));
+        memset(outBuf, 0, ioData->mBuffers[0].mDataByteSize);
+        if (ioActionFlags) *ioActionFlags |= kAudioUnitRenderAction_OutputIsSilence;
     }
 
     return noErr;
@@ -137,10 +176,13 @@ static OSStatus caRenderCallback(void* inRefCon,
 
 bool AudioRender::start() {
     if (running_) return false;
+    cleanup();
+    if (deviceId_ == 0 && !initialize()) return false;
 
+    // Use HALOutput so we explicitly bind to the selected output device (e.g. a virtual mic bus).
     AudioComponentDescription desc = {
         kAudioUnitType_Output,
-        kAudioUnitSubType_DefaultOutput,
+        kAudioUnitSubType_HALOutput,
         kAudioUnitManufacturer_Apple,
         0, 0
     };
@@ -148,35 +190,112 @@ bool AudioRender::start() {
     AudioComponent comp = AudioComponentFindNext(nullptr, &desc);
     if (!comp) return false;
 
-    AudioComponentInstance au;
-    if (AudioComponentInstanceNew(comp, &au) != noErr) return false;
-    audioUnit_ = au;
+    AudioComponentInstance au = nullptr;
+    if (AudioComponentInstanceNew(comp, &au) != noErr || !au) return false;
+    auto failUnit = [&](const char* step, OSStatus err) {
+        printf("AudioRender %s failed: %d (device=%u)\n", step, (int)err, deviceId_);
+        {
+            std::lock_guard<std::mutex> lock(bufferMutex_);
+            if (converter_) {
+                AudioConverterDispose(converter_);
+                converter_ = nullptr;
+            }
+        }
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
+        return false;
+    };
 
-    // Set format: 48kHz mono float (mic audio from decoder)
-    AudioStreamBasicDescription fmt = {};
-    fmt.mSampleRate = 48000;
-    fmt.mFormatID = kAudioFormatLinearPCM;
-    fmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
-    fmt.mBitsPerChannel = 32;
-    fmt.mChannelsPerFrame = 1;
-    fmt.mFramesPerPacket = 1;
-    fmt.mBytesPerFrame = 4;
-    fmt.mBytesPerPacket = 4;
+    UInt32 enableOutput = 1;
+    OSStatus status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                           kAudioUnitScope_Output, 0, &enableOutput, sizeof(enableOutput));
+    if (status != noErr) return failUnit("enable output", status);
 
-    AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
-                         kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
+    UInt32 disableInput = 0;
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_EnableIO,
+                                  kAudioUnitScope_Input, 1, &disableInput, sizeof(disableInput));
+    if (status != noErr) return failUnit("disable input", status);
+
+    AudioDeviceID selectedDevice = static_cast<AudioDeviceID>(deviceId_);
+    status = AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice,
+                                  kAudioUnitScope_Global, 0, &selectedDevice, sizeof(selectedDevice));
+    if (status != noErr) return failUnit("set output device", status);
+
+    // Match the selected output device's native hardware sample rate & channel count
+    // so non-48 kHz devices (e.g. 44.1 kHz / 96 kHz) succeed cleanly.
+    AudioStreamBasicDescription hwFmt = {};
+    UInt32 fmtSize = sizeof(hwFmt);
+    status = AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Output, 0, &hwFmt, &fmtSize);
+    if (status != noErr || hwFmt.mSampleRate <= 0.0 || hwFmt.mChannelsPerFrame == 0) {
+        return failUnit("query hardware output format", status);
+    }
+
+    const UInt32 outChannels = std::clamp<UInt32>(hwFmt.mChannelsPerFrame, 1, 16);
+    outFmt_ = {};
+    outFmt_.mSampleRate = hwFmt.mSampleRate;
+    outFmt_.mFormatID = kAudioFormatLinearPCM;
+    outFmt_.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    outFmt_.mBitsPerChannel = 32;
+    outFmt_.mChannelsPerFrame = outChannels;
+    outFmt_.mFramesPerPacket = 1;
+    outFmt_.mBytesPerFrame = outChannels * static_cast<UInt32>(sizeof(float));
+    outFmt_.mBytesPerPacket = outFmt_.mBytesPerFrame;
+
+    status = AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat,
+                                  kAudioUnitScope_Input, 0, &outFmt_, sizeof(outFmt_));
+    if (status != noErr) return failUnit("set stream format", status);
+
+    // Convert decoded 48 kHz mono float32 mic audio into the device's native rate/channels on pushAudio().
+    AudioStreamBasicDescription srcFmt = {};
+    srcFmt.mSampleRate = 48000.0;
+    srcFmt.mFormatID = kAudioFormatLinearPCM;
+    srcFmt.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    srcFmt.mBitsPerChannel = 32;
+    srcFmt.mChannelsPerFrame = 1;
+    srcFmt.mFramesPerPacket = 1;
+    srcFmt.mBytesPerFrame = 4;
+    srcFmt.mBytesPerPacket = 4;
+
+    {
+        std::lock_guard<std::mutex> lock(bufferMutex_);
+        status = AudioConverterNew(&srcFmt, &outFmt_, &converter_);
+        if (status != noErr || !converter_) {
+            converter_ = nullptr;
+        }
+    }
+    if (status != noErr || !converter_) return failUnit("create AudioConverter", status);
 
     AURenderCallbackStruct callbackStruct;
     callbackStruct.inputProc = caRenderCallback;
     callbackStruct.inputProcRefCon = this;
-    AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback,
-                         kAudioUnitScope_Input, 0, &callbackStruct, sizeof(callbackStruct));
+    status = AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback,
+                                  kAudioUnitScope_Input, 0, &callbackStruct, sizeof(callbackStruct));
+    if (status != noErr) return failUnit("set render callback", status);
 
-    if (AudioUnitInitialize(au) != noErr) return false;
+    status = AudioUnitInitialize(au);
+    if (status != noErr) return failUnit("initialize", status);
 
+    audioUnit_ = au;
     running_ = true;
-    AudioOutputUnitStart(au);
-    printf("Audio render started (48kHz mono)\n");
+    status = AudioOutputUnitStart(au);
+    if (status != noErr) {
+        running_ = false;
+        AudioUnitUninitialize(au);
+        AudioComponentInstanceDispose(au);
+        audioUnit_ = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(bufferMutex_);
+            if (converter_) {
+                AudioConverterDispose(converter_);
+                converter_ = nullptr;
+            }
+        }
+        printf("AudioRender start failed: %d (device=%u)\n", (int)status, deviceId_);
+        return false;
+    }
+    printf("Audio render started (48kHz mono -> %.0fHz %uch, device=%u)\n",
+           outFmt_.mSampleRate, (unsigned)outChannels, deviceId_);
     return true;
 }
 
@@ -188,10 +307,41 @@ void AudioRender::stop() {
 }
 
 void AudioRender::pushAudio(const float* data, uint32_t frameCount) {
+    if (!data || frameCount == 0 || !running_) return;
     std::lock_guard<std::mutex> lock(bufferMutex_);
-    audioBuffer_.insert(audioBuffer_.end(), data, data + frameCount);
-    // Cap buffer at 1 second to prevent unbounded growth
-    if (audioBuffer_.size() > 48000) {
-        audioBuffer_.erase(audioBuffer_.begin(), audioBuffer_.end() - 48000);
+    if (!converter_ || outFmt_.mSampleRate <= 0.0 || outFmt_.mChannelsPerFrame == 0) return;
+
+    const UInt32 outChannels = outFmt_.mChannelsPerFrame;
+    const double ratio = outFmt_.mSampleRate / 48000.0;
+    const UInt32 maxOutFrames = static_cast<UInt32>(std::ceil(frameCount * ratio)) + 64;
+    if (pushScratch_.size() < static_cast<size_t>(maxOutFrames) * outChannels) {
+        pushScratch_.resize(static_cast<size_t>(maxOutFrames) * outChannels);
+    }
+
+    RenderConverterInput input{data, frameCount};
+    while (input.framesRemaining > 0) {
+        UInt32 outFrames = maxOutFrames;
+        AudioBufferList outList;
+        outList.mNumberBuffers = 1;
+        outList.mBuffers[0].mNumberChannels = outChannels;
+        outList.mBuffers[0].mDataByteSize = outFrames * outChannels * static_cast<UInt32>(sizeof(float));
+        outList.mBuffers[0].mData = pushScratch_.data();
+
+        OSStatus status = AudioConverterFillComplexBuffer(converter_, &caRenderConverterProc,
+                                                          &input, &outFrames, &outList, nullptr);
+        if (status != noErr && status != kRenderConverterNoMoreInput) break;
+        if (outFrames > 0) {
+            audioBuffer_.insert(audioBuffer_.end(),
+                                pushScratch_.data(),
+                                pushScratch_.data() + static_cast<size_t>(outFrames) * outChannels);
+        }
+        if (status == kRenderConverterNoMoreInput || outFrames == 0) break;
+    }
+
+    // Cap buffer at 1 second of hardware-rate output to prevent unbounded growth.
+    const size_t maxSamples = static_cast<size_t>(std::lround(outFmt_.mSampleRate)) * outChannels;
+    if (maxSamples > 0 && audioBuffer_.size() > maxSamples) {
+        audioBuffer_.erase(audioBuffer_.begin(),
+                           audioBuffer_.end() - static_cast<ptrdiff_t>(maxSamples));
     }
 }

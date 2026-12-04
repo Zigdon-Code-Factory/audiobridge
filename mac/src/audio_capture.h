@@ -1,4 +1,5 @@
 #pragma once
+#include <AudioToolbox/AudioToolbox.h>
 #include <functional>
 #include <atomic>
 #include <thread>
@@ -41,14 +42,26 @@ private:
 
     uint32_t deviceId_ = 0; // CoreAudio AudioDeviceID
     void* audioUnit_ = nullptr; // AudioComponentInstance (opaque to avoid header dep)
+    AudioConverterRef converter_ = nullptr;
+    AudioStreamBasicDescription hwClientFmt_{};
 
-    // Resampling buffer for non-48kHz devices
-    std::deque<float> resampleBuf_;
-    double resamplePos_ = 0.0;
+    // Pre-allocated capture buffers and persistent 480-frame accumulator (audio callback only).
+    static constexpr uint32_t kMaxCaptureFrames = 4096;
+    static constexpr uint32_t kMaxCaptureChannels = 16;
+    static constexpr uint32_t kChunkFrames = 480;
+    std::vector<float> captureScratch_;
+    std::vector<float> convertedBuf_;
+    std::vector<float> frameAccum_;
+
+    // Device info
     uint32_t deviceSampleRate_ = 0;
     uint32_t deviceChannels_ = 0;
 
     static int inputCallback(void* inRefCon, unsigned int inActionFlags,
                              const void* inTimeStamp, unsigned int inBusNumber,
                              unsigned int inNumberFrames, void* ioData);
+
+    friend OSStatus caInputCallback(void*, AudioUnitRenderActionFlags*,
+                                    const AudioTimeStamp*, UInt32, UInt32,
+                                    AudioBufferList*);
 };

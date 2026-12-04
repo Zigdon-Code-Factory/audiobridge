@@ -22,10 +22,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LocalFree(arguments);
     HANDLE process = nullptr;
     try {
-        if (executable.filename() != L"audiobridge.exe" || std::filesystem::canonical(executable.parent_path()) != std::filesystem::canonical(target) ||
+        if (executable.filename() != L"audiobridge-server.exe" || std::filesystem::canonical(executable.parent_path()) != std::filesystem::canonical(target) ||
             archive.filename() != L"update.zip" || expected.size() != 64) throw std::runtime_error("Invalid update request");
         process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent);
-        if (!process) throw std::runtime_error("Cannot confirm the AudioBridge process; reopen the app and retry");
+        if (!process) throw std::runtime_error("Cannot confirm the AudioBridge Server process; reopen the app and retry");
         wchar_t image[32768]; DWORD length = 32768;
         if (!QueryFullProcessImageNameW(process, 0, image, &length) || std::filesystem::canonical(image) != std::filesystem::canonical(executable))
             throw std::runtime_error("Update process identity did not match");
@@ -44,16 +44,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const auto unpacked = archive.parent_path() / L"unpacked";
         if (!std::filesystem::create_directory(unpacked)) throw std::runtime_error("Update extraction folder already exists");
         app_update::extractBundle(archive, unpacked);
-        if (WaitForSingleObject(process, 60000) != WAIT_OBJECT_0) throw std::runtime_error("AudioBridge did not close. No installed files were changed.");
+        if (WaitForSingleObject(process, 60000) != WAIT_OBJECT_0) throw std::runtime_error("AudioBridge Server did not close. No installed files were changed.");
         CloseHandle(process); process = nullptr;
         app_update::applyBundle(unpacked, target, archive.parent_path() / L"backup");
-        if (!app_update::startProcess(executable, L"", target, false)) throw std::runtime_error("Update installed. Open audiobridge.exe to restart it.");
+        if (!app_update::startProcess(executable, L"", target, false)) throw std::runtime_error("Update installed. Open audiobridge-server.exe to restart it.");
         return 0;
     } catch (const std::exception& error) {
         if (process) CloseHandle(process);
         std::ofstream log(archive.parent_path() / L"update-error.txt");
         log << error.what() << "\nUpdate folder: " << archive.parent_path().u8string();
-        MessageBoxA(nullptr, error.what(), "AudioBridge update needs attention", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, error.what(), "AudioBridge Server update needs attention", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

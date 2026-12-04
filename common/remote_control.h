@@ -14,6 +14,14 @@ struct Request {
     uint32_t command = 0;
     int32_t value = 0;
 };
+constexpr size_t requestSize = 16;
+// Four little-endian 32-bit fields: id, revision, command, value.
+inline void encode(const Request& request, uint8_t* bytes) {
+    const uint32_t fields[] = {request.id, request.revision, request.command, static_cast<uint32_t>(request.value)};
+    for (size_t field = 0; field < 4; ++field)
+        for (size_t byte = 0; byte < 4; ++byte)
+            bytes[field * 4 + byte] = uint8_t(fields[field] >> (byte * 8));
+}
 inline bool decode(const uint8_t* bytes, size_t size, Request& request) {
     if (size != 16) return false;
     uint32_t fields[4]{};

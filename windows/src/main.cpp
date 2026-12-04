@@ -22,6 +22,7 @@
 #include "opus_decoder.h"
 #include "network.h"
 #include "gui.h"
+#include "app_version.h"
 
 #include <shellapi.h>
 #pragma comment(lib, "dbghelp.lib")
@@ -211,7 +212,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Initialize COM as STA (required by WebView2)
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(hr)) {
-        MessageBoxA(nullptr, "COM init failed", "AudioBridge Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "COM init failed", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         return 1;
     }
 
@@ -224,12 +225,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     ServerGui gui;
     if (!gui.initialize(computerName)) {
         MessageBoxA(nullptr, "Failed to create GUI window.\nEnsure WebView2 Runtime is installed.",
-                    "AudioBridge Error", MB_OK | MB_ICONERROR);
+                    "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
 
-    gui.addLogMessage("AudioBridge Server v0.3.0 starting...");
+    gui.addLogMessage("AudioBridge Server v" AUDIOBRIDGE_VERSION " starting...");
 
     // Load saved settings
     AppSettings settings = loadSettings();
@@ -259,7 +260,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             settings.inputDeviceName.clear();
             initDeviceId.clear();
             if (!capture.initialize(L"", true)) {
-                MessageBoxA(nullptr, "Failed to initialize audio capture", "AudioBridge Error", MB_OK | MB_ICONERROR);
+                MessageBoxA(nullptr, "Failed to initialize audio capture", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
                 CoUninitialize();
                 return 1;
             }
@@ -272,7 +273,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     OpusEncoderWrapper encoder;
     if (!encoder.initialize()) {
-        MessageBoxA(nullptr, "Failed to initialize Opus encoder", "AudioBridge Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "Failed to initialize Opus encoder", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
@@ -280,7 +281,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     OpusDecoderWrapper decoder;
     if (!decoder.initialize()) {
-        MessageBoxA(nullptr, "Failed to initialize Opus decoder", "AudioBridge Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "Failed to initialize Opus decoder", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
@@ -481,7 +482,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     );
 
     if (!network.initialize(computerName)) {
-        MessageBoxA(nullptr, "Failed to initialize network", "AudioBridge Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "Failed to initialize network", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
@@ -914,7 +915,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     bool captureStarted = capture.start(captureCallback);
 
     if (!captureStarted) {
-        MessageBoxA(nullptr, "Failed to start audio capture", "AudioBridge Error", MB_OK | MB_ICONERROR);
+        MessageBoxA(nullptr, "Failed to start audio capture", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
         CoUninitialize();
         return 1;
     }
