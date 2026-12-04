@@ -474,31 +474,45 @@ private:
 
 // Forward reference for JNI callback
 static JavaVM* g_jvm = nullptr;
+static std::mutex g_activityMutex;
 static jobject g_mainActivity = nullptr;
 
 static void notifyDart(uint64_t generation, const char* method, const char* data) {
-    if (!g_jvm || !g_mainActivity) return;
+    if (!g_jvm) return;
     JNIEnv* env = nullptr;
     bool attached = false;
     if (g_jvm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
-        g_jvm->AttachCurrentThread(&env, nullptr);
+        if (g_jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
         attached = true;
     }
-    if (env) {
-        jclass cls = env->GetObjectClass(g_mainActivity);
-        jmethodID mid = env->GetMethodID(cls, "onNativeEvent",
-            "(JLjava/lang/String;Ljava/lang/String;)V");
-        if (!mid) {
-            env->ExceptionClear();
-            LOGE("notifyDart: MainActivity.onNativeEvent not found");
-        } else {
+    // Pin the recipient while holding the same lock used to replace/delete
+    // its global reference. Never hold the lock while calling Java.
+    jobject activity = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_activityMutex);
+        if (g_mainActivity) activity = env->NewLocalRef(g_mainActivity);
+    }
+    if (activity) {
+        jclass cls = env->GetObjectClass(activity);
+        jmethodID mid = cls ? env->GetMethodID(cls, "onNativeEvent",
+            "(JLjava/lang/String;Ljava/lang/String;)V") : nullptr;
+        if (mid) {
             jstring jMethod = env->NewStringUTF(method);
-            jstring jData = env->NewStringUTF(data);
-            env->CallVoidMethod(g_mainActivity, mid, static_cast<jlong>(generation), jMethod, jData);
+            jstring jData = jMethod ? env->NewStringUTF(data) : nullptr;
+            if (jMethod && jData) {
+                env->CallVoidMethod(activity, mid, static_cast<jlong>(generation), jMethod, jData);
+            }
             env->DeleteLocalRef(jMethod);
             env->DeleteLocalRef(jData);
+        } else {
+            LOGE("notifyDart: MainActivity.onNativeEvent not found");
         }
         env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        LOGE("notifyDart: JNI callback failed");
     }
     if (attached) g_jvm->DetachCurrentThread();
 }
@@ -565,12 +579,33 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
 
 extern "C" {
 
+// Only the UI thread manages the callback recipient, independently of
+// connection/audio workers. A late worker cannot restore a destroyed activity.
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeRegisterActivity(
+        JNIEnv* env, jobject thiz) {
+    std::lock_guard<std::mutex> lock(g_activityMutex);
+    if (g_mainActivity && env->IsSameObject(g_mainActivity, thiz)) return;
+    jobject replacement = env->NewGlobalRef(thiz);
+    if (!replacement) return;
+    if (g_mainActivity) env->DeleteGlobalRef(g_mainActivity);
+    g_mainActivity = replacement;
+}
+
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeUnregisterActivity(
+        JNIEnv* env, jobject thiz) {
+    std::lock_guard<std::mutex> lock(g_activityMutex);
+    // Destruction of a previous activity must not clear its replacement.
+    if (g_mainActivity && env->IsSameObject(g_mainActivity, thiz)) {
+        env->DeleteGlobalRef(g_mainActivity);
+        g_mainActivity = nullptr;
+    }
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeStartAudio(
-        JNIEnv* env, jobject thiz) {
-    // Save activity reference for JNI callbacks
-    if (g_mainActivity) env->DeleteGlobalRef(g_mainActivity);
-    g_mainActivity = env->NewGlobalRef(thiz);
+        JNIEnv*, jobject) {
     return g_player.start() ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -706,11 +741,8 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeCurrentNetworkOp(
 
 JNIEXPORT jstring JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeConnectGen(
-        JNIEnv* env, jobject thiz, jstring serverIp, jint serverPort,
+        JNIEnv* env, jobject, jstring serverIp, jint serverPort,
         jstring deviceName, jstring deviceId, jstring pskHex, jlong generation) {
-    if (g_mainActivity) env->DeleteGlobalRef(g_mainActivity);
-    g_mainActivity = env->NewGlobalRef(thiz);
-
     const char* ip = env->GetStringUTFChars(serverIp, nullptr);
     const char* name = env->GetStringUTFChars(deviceName, nullptr);
     const char* id = env->GetStringUTFChars(deviceId, nullptr);

@@ -60,6 +60,8 @@ class MainActivity : FlutterActivity() {
     }
 
     // Existing native methods
+    private external fun nativeRegisterActivity()
+    private external fun nativeUnregisterActivity()
     private external fun nativeStartAudio(): Boolean
     private external fun nativeStopAudio()
     private external fun nativeFeedAudio(data: ByteArray)
@@ -101,7 +103,9 @@ class MainActivity : FlutterActivity() {
         runOnUiThread {
             if (generation != 0L && generation != nativeCurrentNetworkOp()) return@runOnUiThread
             try {
-                (instanceChannel ?: methodChannel)?.invokeMethod(method, data)
+                // The native callback can have pinned the previous activity
+                // just before a replacement registered. Use the current channel.
+                methodChannel?.invokeMethod(method, data)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to invoke Dart method '$method': ${e.message}")
             }
@@ -306,6 +310,7 @@ class MainActivity : FlutterActivity() {
         instanceChannel = channel
         methodChannel = channel
         activeInstance = this
+        nativeRegisterActivity()
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -626,6 +631,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        nativeUnregisterActivity()
         recordingSeq.incrementAndGet()
         appUpdater?.close()
         val isActive = activeInstance === this || activeInstance == null
@@ -659,6 +665,7 @@ class MainActivity : FlutterActivity() {
         if (instanceChannel != null) {
             methodChannel = instanceChannel
             activeInstance = this
+            nativeRegisterActivity()
             AudioForegroundService.refreshMic(replay = true)
         }
         appUpdater?.onResume()
