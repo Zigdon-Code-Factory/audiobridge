@@ -80,8 +80,8 @@ int main(int argumentCount, char** arguments) {
     for (const auto& value : {"0.2", "v0.2.0", "0.2.0-beta", "00.2.0", "65536.0.0", "-1.2.3", "0.2.0.1"})
         rejects([&] { versionParts(value); });
     const std::string digest(64, 'a');
-    const std::string metadata = "{\"tag_name\":\"v0.2.1\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"AudioBridge-Windows-x64.zip\",\"size\":123,\"digest\":\"sha256:" +
-        digest + "\",\"browser_download_url\":\"https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.2.1/AudioBridge-Windows-x64.zip\"}]}";
+    const std::string metadata = "{\"tag_name\":\"v0.2.1\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"AudioBridge-Server-Windows-x64.zip\",\"size\":123,\"digest\":\"sha256:" +
+        digest + "\",\"browser_download_url\":\"https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.2.1/AudioBridge-Server-Windows-x64.zip\"}]}";
     assert(parseRelease(metadata, "0.2.0")->sha256 == digest);
     assert(!parseRelease(metadata, "0.2.1"));
     auto invalid = metadata; invalid.replace(invalid.find("github.com/"), 10, "evil.test/");
@@ -95,8 +95,8 @@ int main(int argumentCount, char** arguments) {
     for (const auto* address : {L"http://github.com/file", L"https://github.com.evil.test/file", L"https://github.com:444/file",
                                L"https://user@github.com/file", L"https://github.com/file#fragment", L"file:///tmp/update"})
         assert(!trustedUrl(address));
-    for (const auto& name : {"../audiobridge.exe", "/audiobridge.exe", "approved_peers.txt", "audiobridge_settings.txt",
-                             "licenses/../audiobridge.exe", "licenses/./file", "licenses/path./file", "licenses/file:stream",
+    for (const auto& name : {"../audiobridge-server.exe", "/audiobridge-server.exe", "approved_peers.txt", "audiobridge_settings.txt",
+                             "licenses/../audiobridge-server.exe", "licenses/./file", "licenses/path./file", "licenses/file:stream",
                              "licenses\\a.dll", "other.exe", "voice-models/subdir/test.onnx",
                              "voice-models/new.dll", "voice-models/con.onnx", "voice-models/model.exe.onnx"})
         assert(!allowedBundlePath(name));
@@ -106,7 +106,7 @@ int main(int argumentCount, char** arguments) {
     write(root / "hash", "abc");
     assert(sha256File(root / "hash") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     rejects([&] { sha256File(root / "missing"); });
-    const std::vector<std::string> names = {"audiobridge.exe", "audiobridge-updater.exe", "onnxruntime.dll",
+    const std::vector<std::string> names = {"audiobridge-server.exe", "audiobridge-updater.exe", "onnxruntime.dll",
         "voice-models/deepfilternet3_streaming.onnx", "voice-models/fastenhancer_l.onnx",
         "voice-models/fastenhancer_zoom_ft_v5.onnx", "voice-models/fastenhancer_zoom_ft_v5_dml.onnx",
         "voice-models/garble_v6_distilled_streaming.onnx", "voice-models/future_model_v9.onnx",
@@ -136,7 +136,7 @@ int main(int argumentCount, char** arguments) {
     fs::create_directory(root / "unsafe");
     rejects([&] { extractBundle(root / "unsafe.zip", root / "unsafe"); });
     assert(!fs::exists(root / "outside.exe"));
-    zip(root / "duplicate.zip", {"audiobridge.exe", "AUDIOBRIDGE.EXE"});
+    zip(root / "duplicate.zip", {"audiobridge-server.exe", "AUDIOBRIDGE-SERVER.EXE"});
     fs::create_directory(root / "duplicate");
     rejects([&] { extractBundle(root / "duplicate.zip", root / "duplicate"); });
     std::cout << "Updater policy, verified metadata, hashing, extraction, rollback and pairing preservation passed\n";

@@ -1,7 +1,7 @@
 #pragma once
 
 // Shared kernel-to-user contract between AudioBridge Virtual Speakers (audiobridge_vad.sys)
-// and the AudioBridge desktop server (audiobridge.exe).
+// and the AudioBridge Server (audiobridge-server.exe).
 // Compiles cleanly in both Windows Kernel-Mode (WDK) and User-Mode (Win32 SDK).
 
 #ifdef _KERNEL_MODE

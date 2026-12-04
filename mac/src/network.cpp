@@ -55,6 +55,9 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
         printf("Failed to bind stream socket on port 4012\n");
         return false;
     }
+    socklen_t boundLen = sizeof(bindAddr);
+    if (getsockname(streamSocket_, (sockaddr*)&bindAddr, &boundLen) != 0) return false;
+    streamPort_ = ntohs(bindAddr.sin_port);
 
     timeval timeout{0, 100000};
     setsockopt(streamSocket_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -268,9 +271,5 @@ std::map<std::string, ApprovedPeer> Network::getApprovedPeers() const {
     std::lock_guard<std::mutex> lock(peersMutex_);
     return approvedPeers_;
 }
-
-    socklen_t boundLen = sizeof(bindAddr);
-    if (getsockname(streamSocket_, (sockaddr*)&bindAddr, &boundLen) != 0) return false;
-    streamPort_ = ntohs(bindAddr.sin_port);
 
 #include "network_sessions.inc"

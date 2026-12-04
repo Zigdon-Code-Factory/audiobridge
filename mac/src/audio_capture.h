@@ -1,4 +1,5 @@
 #pragma once
+#include <AudioToolbox/AudioToolbox.h>
 #include <functional>
 #include <atomic>
 #include <thread>
@@ -51,4 +52,8 @@ private:
     static int inputCallback(void* inRefCon, unsigned int inActionFlags,
                              const void* inTimeStamp, unsigned int inBusNumber,
                              unsigned int inNumberFrames, void* ioData);
+
+    friend OSStatus caInputCallback(void*, AudioUnitRenderActionFlags*,
+                                    const AudioTimeStamp*, UInt32, UInt32,
+                                    AudioBufferList*);
 };

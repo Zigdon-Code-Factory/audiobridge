@@ -113,7 +113,7 @@ void AppUpdater::check() {
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread([this] {
         const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(initialized)) { state("error", "Cannot initialize the update service; restart AudioBridge and retry."); return; }
+        if (FAILED(initialized)) { state("error", "Cannot initialize the update service; restart AudioBridge Server and retry."); return; }
         try {
             std::string json;
             get(L"https://api.github.com/repos/Zigdon-Code-Factory/audiobridge/releases/latest", 2 * 1024 * 1024, closing_,
@@ -143,7 +143,7 @@ void AppUpdater::install() {
             const DWORD length = GetModuleFileNameW(nullptr, image, 32768);
             if (!length || length >= 32768 || !GetTempPathW(MAX_PATH, temporary)) throw std::runtime_error("Cannot locate the installation or update cache");
             const std::filesystem::path executable(image), target = executable.parent_path();
-            if (!std::filesystem::is_regular_file(target / L"audiobridge-updater.exe")) throw std::runtime_error("Keep audiobridge-updater.exe beside audiobridge.exe; restore the complete Windows release ZIP");
+            if (!std::filesystem::is_regular_file(target / L"audiobridge-updater.exe")) throw std::runtime_error("Keep audiobridge-updater.exe beside audiobridge-server.exe; restore the complete Windows release ZIP");
             GUID identifier;
             if (FAILED(CoCreateGuid(&identifier))) throw std::runtime_error("Cannot create an update transaction");
             wchar_t unique[40]; StringFromGUID2(identifier, unique, 40);

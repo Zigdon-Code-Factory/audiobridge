@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridge VERSION 1.0.0 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,15 @@ FetchContent_Declare(
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL OFF CACHE BOOL "" FORCE)
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    # Opus 1.5.2 has no macOS RTCD; every Apple Silicon CPU has NEON.
+    set(OPUS_MAY_HAVE_NEON OFF CACHE BOOL "" FORCE)
+    set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+endif()
 FetchContent_MakeAvailable(opus)
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    target_compile_definitions(opus PRIVATE OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR)
+endif()
 
 # Fetch mbedTLS
 FetchContent_Declare(
@@ -39,7 +47,7 @@ set(WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(webview)
 
-add_executable(audiobridge
+add_executable(audiobridge-server
     src/main.cpp
     src/audio_capture.cpp
     src/audio_render.cpp
@@ -50,14 +58,14 @@ add_executable(audiobridge
     ../common/dtls_session.cpp
 )
 
-target_include_directories(audiobridge PRIVATE
+target_include_directories(audiobridge-server PRIVATE
     ${opus_SOURCE_DIR}/include
     ${mbedtls_SOURCE_DIR}/include
     ../common
     src
 )
 
-target_link_libraries(audiobridge PRIVATE
+target_link_libraries(audiobridge-server PRIVATE
     opus
     webview::core
     mbedtls
@@ -68,6 +76,6 @@ target_link_libraries(audiobridge PRIVATE
     "-framework CoreFoundation"
 )
 
-target_compile_definitions(audiobridge PRIVATE
+target_compile_definitions(audiobridge-server PRIVATE
     NOMINMAX
 )

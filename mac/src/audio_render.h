@@ -1,4 +1,5 @@
 #pragma once
+#include <AudioToolbox/AudioToolbox.h>
 #include <string>
 #include <vector>
 #include <atomic>

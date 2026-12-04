@@ -95,7 +95,7 @@ The audio/network protocol and pairing records are unchanged.
 CMake fetches ONNX Runtime 1.23.2 for Windows x64 with an archive checksum. The
 standard-library-only `voice_models.py` fetches pinned DeepFilterNet and Silero
 models and verifies the model bytes before use. Python is needed at build time,
-not at runtime. Keep `onnxruntime.dll` and `voice-models/` beside `audiobridge.exe`
+not at runtime. Keep `onnxruntime.dll` and `voice-models/` beside `audiobridge-server.exe`
 when copying the build. Windows ARM and 32-bit builds are not supported by this
 runtime package. Linux/macOS processing is unchanged.
 Preserve `voice-models/licenses/` (Open Broadcast, DeepFilterNet and Silero notices)

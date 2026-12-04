@@ -281,18 +281,22 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
   }
 
   /// iOS 17+: pressing the AirPods stem while the mic is live toggles mute, like the
-  /// Android headset double-tap.
+  /// Android headset double-tap. On iOS, AVAudioApplication posts
+  /// inputMuteStateChangeNotification (setInputMuteStateChangeHandler is macOS-only).
   private func observeHeadsetMute() {
     guard #available(iOS 17.0, *) else { return }
-    do {
-      try AVAudioApplication.shared.setInputMuteStateChangeHandler { muted in
-        ab_mic_set_muted(muted)
-        AudioBridgePlugin.shared?.sendMicState()
-        return true
-      }
-    } catch {
-      NSLog("[AudioBridge] Headset mute control unavailable: \(error)")
-    }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleInputMuteStateChange(_:)),
+      name: AVAudioApplication.inputMuteStateChangeNotification,
+      object: nil)
+  }
+
+  @available(iOS 17.0, *)
+  @objc private func handleInputMuteStateChange(_ notification: Notification) {
+    guard let muted = (notification.userInfo?[AVAudioApplication.muteStateKey] as? NSNumber)?.boolValue
+    else { return }
+    ab_mic_set_muted(muted)
+    sendMicState()
   }
 
   private func requestRecordPermission(_ completion: @escaping (Bool) -> Void) {

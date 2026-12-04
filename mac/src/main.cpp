@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
     printf("Server name: %s\n", computerName.c_str());
 
     ServerGui gui;
-    if (!gui.initialize("AudioBridge")) {
+    if (!gui.initialize(computerName)) {
         fprintf(stderr, "Failed to initialize GUI\n");
         return 1;
     }

@@ -31,12 +31,12 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-The executable will be at `build/Release/audiobridge.exe` (VS) or `build/audiobridge.exe` (Ninja).
+The executable will be at `build/Release/audiobridge-server.exe` (VS) or `build/audiobridge-server.exe` (Ninja).
 
 ## Usage
 
 ```powershell
-audiobridge.exe
+audiobridge-server.exe
 ```
 
 The server will:

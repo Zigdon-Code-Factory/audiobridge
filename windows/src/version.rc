@@ -12,11 +12,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "AudioBridge"
+            VALUE "FileDescription", "AudioBridge Server"
             VALUE "FileVersion", AUDIOBRIDGE_VERSION
-            VALUE "ProductName", "AudioBridge"
+            VALUE "ProductName", "AudioBridge Server"
             VALUE "ProductVersion", AUDIOBRIDGE_VERSION
-            VALUE "OriginalFilename", "audiobridge.exe"
+            VALUE "OriginalFilename", "audiobridge-server.exe"
         END
     END
     BLOCK "VarFileInfo"

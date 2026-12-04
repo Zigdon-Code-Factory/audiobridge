@@ -119,7 +119,7 @@ bool ServerGui::initialize(const std::string& title) {
         return false;
     }
 
-    webview_->set_title("AudioBridge -- " + title);
+    webview_->set_title("AudioBridge Server -- " + title);
     webview_->set_size(720, 900, WEBVIEW_HINT_NONE);
 
     setupBindings();

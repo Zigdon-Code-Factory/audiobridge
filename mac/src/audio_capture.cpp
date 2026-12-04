@@ -125,12 +125,12 @@ void AudioCapture::cleanup() {
 }
 
 // CoreAudio input callback
-static OSStatus caInputCallback(void* inRefCon,
-                                 AudioUnitRenderActionFlags* ioActionFlags,
-                                 const AudioTimeStamp* inTimeStamp,
-                                 UInt32 inBusNumber,
-                                 UInt32 inNumberFrames,
-                                 AudioBufferList* ioData) {
+OSStatus caInputCallback(void* inRefCon,
+                         AudioUnitRenderActionFlags* ioActionFlags,
+                         const AudioTimeStamp* inTimeStamp,
+                         UInt32 inBusNumber,
+                         UInt32 inNumberFrames,
+                         AudioBufferList* ioData) {
     AudioCapture* capture = (AudioCapture*)inRefCon;
     AudioComponentInstance au = (AudioComponentInstance)capture->audioUnit_;
 

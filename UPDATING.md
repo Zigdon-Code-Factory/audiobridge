@@ -11,8 +11,8 @@
   version. No silent installation, uninstall, or pairing reset is performed.
 - **Windows:** use **App updates** at the bottom of the window. **Update now**
   confirms the audio interruption, downloads the complete runtime, verifies it,
-  closes AudioBridge normally, replaces runtime files, and restarts it. Keep
-  `audiobridge-updater.exe` next to `audiobridge.exe`; install the entire ZIP,
+  closes AudioBridge Server normally, replaces runtime files, and restarts it. Keep
+  `audiobridge-updater.exe` next to `audiobridge-server.exe`; install the entire ZIP,
   not just the main executable. Use a user-writable application folder.
 - **Windows 0.2.7 and 0.2.8** can install 0.2.9 using **App updates**. **Windows 0.2.6 and earlier** require one manual ZIP installation because their updaters reject the model filenames introduced in 0.2.7. Close the app and extract the full Windows ZIP over the existing installation to retain settings and pairings.
 - Older versions without update buttons need one manual installation of a current release.
@@ -76,8 +76,8 @@ an initial manual download may trigger SmartScreen.
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
-   create a GitHub release with `AudioBridge-Android.apk`,
-   `AudioBridge-Windows-x64.zip` and `SHA256SUMS.txt`. GitHub must expose each
+   create a GitHub release with `AudioBridge-Client-Android.apk`,
+   `AudioBridge-Server-Windows-x64.zip` and `SHA256SUMS.txt`. GitHub must expose each
    installable asset's `sha256:` digest before the release is published as latest.
 6. For the live Android upgrade test, an internal bootstrap can be built from the
    new source using the previous version/build number. Keep that APK out of the

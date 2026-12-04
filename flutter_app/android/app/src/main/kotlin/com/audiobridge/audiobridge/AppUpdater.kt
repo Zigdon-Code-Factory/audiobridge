@@ -18,7 +18,7 @@ import javax.net.ssl.HttpsURLConnection
 class AppUpdater(private val activity: Activity, channel: MethodChannel) {
     companion object {
         private const val REPOSITORY = "Zigdon-Code-Factory/audiobridge"
-        private const val ASSET = "AudioBridge-Android.apk"
+        private const val ASSET = "AudioBridge-Client-Android.apk"
         private const val MAX_BYTES = 300L * 1024 * 1024
     }
 
@@ -84,7 +84,7 @@ class AppUpdater(private val activity: Activity, channel: MethodChannel) {
             }
         }
         } catch (_: Exception) {
-            setState("error", "Installation recovery status could not be read. Close and reopen AudioBridge before retrying.")
+            setState("error", "Installation recovery status could not be read. Close and reopen AudioBridge Client before retrying.")
         }
     }
 
@@ -224,7 +224,7 @@ class AppUpdater(private val activity: Activity, channel: MethodChannel) {
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
         val archive = activity.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: error("The download is not an Android package")
         val installed = activity.packageManager.getPackageInfo(activity.packageName, flags)
-        require(archive.packageName == activity.packageName) { "Package identity does not match AudioBridge" }
+        require(archive.packageName == activity.packageName) { "Package identity does not match AudioBridge Client" }
         val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archive.longVersionCode else archive.versionCode.toLong()
         val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode else installed.versionCode.toLong()
         require(archiveCode > installedCode && archive.versionName == selected.version) { "The package is not a newer build of this release" }
@@ -291,7 +291,7 @@ class AppUpdater(private val activity: Activity, channel: MethodChannel) {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
             awaitingPermission = true
-            setState("permission", "Allow AudioBridge to install its updates, then return here. Android may still require confirmation.")
+            setState("permission", "Allow AudioBridge Client to install its updates, then return here. Android may still require confirmation.")
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             return
         }

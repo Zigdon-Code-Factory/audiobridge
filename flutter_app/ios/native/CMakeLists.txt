@@ -1,4 +1,4 @@
-# Builds the iOS audio engine (audiobridge_ios.cpp + common/dtls_session.cpp) together with
+# Builds the iOS audio engine (audiobridge_ios.cpp + the shared client code in common/) with
 # Opus and mbedTLS into a single static library, libaudiobridge_ios.a, which the Runner
 # target links. Invoked by build_native.sh from an Xcode build phase; see that script.
 cmake_minimum_required(VERSION 3.21)
@@ -21,9 +21,17 @@ set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 # Opus only has runtime CPU detection for Linux/Android/Windows; every iOS arm64 CPU has
-# NEON, so Opus presumes it on iOS. Turn off the runtime-check path that would be unbuildable.
+# NEON, so presume NEON without RTCD. In Opus 1.5.2's CMakeLists, turning OPUS_MAY_HAVE_NEON
+# off omits OPUS_ARM_MAY_HAVE_NEON_INTR even though celt_neon_intr.c still compiles and calls
+# celt_inner_prod_neon(), so define the NEON intrinsics macros on the opus target directly.
 set(OPUS_MAY_HAVE_NEON OFF CACHE BOOL "" FORCE)
+if(NOT OPUS_DISABLE_INTRINSICS)
+    set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+endif()
 FetchContent_MakeAvailable(opus)
+if(NOT OPUS_DISABLE_INTRINSICS)
+    target_compile_definitions(opus PRIVATE OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR)
+endif()
 
 FetchContent_Declare(
     mbedtls
@@ -39,6 +47,7 @@ set(COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../common)
 
 add_library(audiobridge_engine STATIC
     audiobridge_ios.cpp
+    ${COMMON_DIR}/client_connection.cpp
     ${COMMON_DIR}/dtls_session.cpp
 )
 target_include_directories(audiobridge_engine PRIVATE

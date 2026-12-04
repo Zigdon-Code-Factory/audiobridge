@@ -18,7 +18,7 @@ class AudioBridgeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AudioBridge',
+      title: 'AudioBridge Client',
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF7C4DFF),
         useMaterial3: true,
@@ -95,7 +95,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   String _serverMac = '';
   double _latencyMs = 0.0;
   String _deviceId = '';
-  String _deviceName = 'AudioBridge';
+  String _deviceName = 'AudioBridge Client';
   bool _isRecording = false; // Includes an open mic request waiting for a route.
   bool _micWaiting = false;
   // Soft mute from a headset tap or the notification: the mic keeps running but sends silence.
@@ -331,10 +331,14 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   // --- Persistence ---
 
   Future<Directory> get _appDir async {
-    // iOS apps are sandboxed; the native side returns the app's Application Support folder.
-    final path = Platform.isIOS
-        ? await _channel.invokeMethod<String>('getAppDirectory')
-        : '/data/data/com.audiobridge.audiobridge/files';
+    // Apple apps are sandboxed; the native side returns the app's Application Support folder.
+    String? path;
+    if (Platform.isIOS || Platform.isMacOS) {
+      path = await _channel.invokeMethod<String>('getAppDirectory');
+    }
+    if ((path == null || path.isEmpty) && !Platform.isIOS) {
+      path = '/data/data/com.audiobridge.audiobridge/files';
+    }
     if (path == null || path.isEmpty) throw StateError('App storage is unavailable');
     final dir = Directory(path);
     if (!await dir.exists()) await dir.create(recursive: true);
@@ -1364,7 +1368,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
         final actual = _applyMicState(audio);
         _micUnknown = actual is! bool || _micStartsPending > 0;
         _state = ConnectionState_.disconnectFailed;
-        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, ${Platform.isIOS ? 'close AudioBridge from the app switcher' : 'stop AudioBridge from Android app settings'}.';
+        _shutdownMessage = 'Audio shutdown is not confirmed. Microphone or playback may still be running. Retry stopping audio and disconnecting; if it cannot be confirmed, ${Platform.isMacOS ? 'quit AudioBridge Client' : (Platform.isIOS ? 'close AudioBridge Client from the app switcher' : 'stop AudioBridge Client from Android app settings')}.';
       });
     }
   }
@@ -1444,9 +1448,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('AudioBridge · 0.2.9'),
-        // The updater installs APKs; iOS builds are installed from Xcode instead.
-        actions: [if (!Platform.isIOS) IconButton(
+        title: const Text('AudioBridge Client · 0.2.9'),
+        // The updater installs APKs; iOS and macOS builds are installed from Xcode instead.
+        actions: [if (!Platform.isIOS && !Platform.isMacOS) IconButton(
           tooltip: 'App updates',
           icon: const Icon(Icons.system_update_rounded),
           onPressed: () => showDialog<void>(context: context, builder: (context) => AppUpdateDialog(
@@ -1858,7 +1862,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  'AudioBridge',
+                  'AudioBridge Client',
                   style: Theme.of(
                     context,
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
@@ -2001,7 +2005,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               ),
             ),
 
-          if (Platform.isIOS && !isConnecting && !isPairPending)
+          if ((Platform.isIOS || Platform.isMacOS) && !isConnecting && !isPairPending)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: TextButton.icon(

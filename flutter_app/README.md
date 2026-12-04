@@ -12,11 +12,16 @@ Discovers and connects to an AudioBridge Windows server on the local network, re
 ## Architecture
 
 ```
-UDP Discovery (4011) → AB_CONNECT (4012) → Opus packets → JNI → native_audio.cpp
-                                                                    ├── Opus decode
-                                                                    ├── Adaptive jitter buffer (10-30ms)
-                                                                    └── Oboe exclusive low-latency output
+UDP Discovery (4011) → AB_CONNECT2 pairing + DTLS (4012) → encrypted Opus/PCM packets
+  common/client_connection.cpp   pairing, DTLS, receive loop, control and mic upload
+  common/client_playback.h       Opus/PCM decode, jitter buffer, real-time render
+  common/client_mic.h            microphone Opus encoding
+  android/app/src/main/cpp/native_audio.cpp   Oboe streams + JNI
 ```
+
+The `common/client_*` code is shared with the iOS app (`ios/native/audiobridge_ios.cpp`
+supplies RemoteIO instead of Oboe), so protocol and jitter-buffer changes apply to both.
+Its host tests are `tests/client_audio_test.cpp` and `tests/client_connection_test.cpp`.
 
 ## Build & Run
 

@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot -Parent
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$desktopVersion = (Get-Item -LiteralPath (Join-Path $build 'audiobridge.exe')).VersionInfo.ProductVersion
+$desktopVersion = (Get-Item -LiteralPath (Join-Path $build 'audiobridge-server.exe')).VersionInfo.ProductVersion
 $androidMetadata = Get-Content -LiteralPath (Join-Path $repository 'flutter_app/build/app/outputs/apk/release/output-metadata.json') -Raw | ConvertFrom-Json
 if ($desktopVersion -ne $Version -or $androidMetadata.elements[0].versionName -ne $Version) {
     throw 'Build versions do not match the requested release. Rebuild both platforms first.'
@@ -16,7 +16,7 @@ $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh output directory to avoid mixing release artifacts.' }
 $stage = Join-Path $output 'windows'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-$runtimeFiles = @('audiobridge.exe', 'audiobridge-updater.exe', 'onnxruntime.dll',
+$runtimeFiles = @('audiobridge-server.exe', 'audiobridge-updater.exe', 'onnxruntime.dll',
     'onnxruntime_providers_shared.dll', 'DirectML.dll',
     'voice-models/deepfilternet3_streaming.onnx', 'voice-models/fastenhancer_l.onnx',
     'voice-models/fastenhancer_zoom_ft_v5.onnx', 'voice-models/fastenhancer_zoom_ft_v5_dml.onnx',
@@ -62,7 +62,7 @@ Copy-Item -LiteralPath (Join-Path $repository 'UPDATING.md') -Destination $stage
 foreach ($name in @('VOICE_EFFECTS.md', 'DEVICE_PERMISSIONS.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
 }
-$archive = Join-Path $output 'AudioBridge-Windows-x64.zip'
+$archive = Join-Path $output 'AudioBridge-Server-Windows-x64.zip'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
@@ -72,7 +72,7 @@ try {
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relative, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
     }
 } finally { $zip.Dispose() }
-$apk = Join-Path $output 'AudioBridge-Android.apk'
+$apk = Join-Path $output 'AudioBridge-Client-Android.apk'
 Copy-Item -LiteralPath (Join-Path $repository 'flutter_app/build/app/outputs/flutter-apk/app-release.apk') -Destination $apk
 $checksums = foreach ($file in @($archive, $apk)) {
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()

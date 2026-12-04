@@ -4,8 +4,9 @@ The iOS app uses the same Flutter UI as Android. The native layer is:
 
 - `Runner/AudioBridgePlugin.swift`: the `com.audiobridge/audio` method channel and
   AVAudioSession (Android equivalent: `MainActivity.kt`).
-- `native/audiobridge_ios.cpp`: playback, microphone, Opus and the DTLS connection, ported
-  from `android/app/src/main/cpp/native_audio.cpp` with RemoteIO in place of Oboe.
+- `native/audiobridge_ios.cpp`: the RemoteIO audio unit (playback and microphone) and the C
+  API that Swift calls. The connection, jitter buffer, decoding and microphone encoding are
+  shared with Android in `common/client_*.h` and `common/client_connection.cpp`.
 - `native/build_native.sh`: builds the engine, Opus and mbedTLS into
   `../build/ios-native/<platform>/libaudiobridge_ios.a`. Xcode runs it before every build.
 

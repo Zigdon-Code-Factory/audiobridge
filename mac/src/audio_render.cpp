@@ -110,12 +110,12 @@ void AudioRender::cleanup() {
     }
 }
 
-static OSStatus caRenderCallback(void* inRefCon,
-                                  AudioUnitRenderActionFlags* ioActionFlags,
-                                  const AudioTimeStamp* inTimeStamp,
-                                  UInt32 inBusNumber,
-                                  UInt32 inNumberFrames,
-                                  AudioBufferList* ioData) {
+OSStatus caRenderCallback(void* inRefCon,
+                          AudioUnitRenderActionFlags* ioActionFlags,
+                          const AudioTimeStamp* inTimeStamp,
+                          UInt32 inBusNumber,
+                          UInt32 inNumberFrames,
+                          AudioBufferList* ioData) {
     AudioRender* render = (AudioRender*)inRefCon;
 
     float* outBuf = (float*)ioData->mBuffers[0].mData;

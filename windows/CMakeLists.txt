@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridge VERSION 0.2.9 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 0.2.9 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,7 @@ add_executable(audiobridge WIN32
     src/version.rc
     ../common/dtls_session.cpp
 )
+set_target_properties(audiobridge PROPERTIES OUTPUT_NAME "audiobridge-server")
 
 target_include_directories(audiobridge PRIVATE
     ${opus_SOURCE_DIR}/include

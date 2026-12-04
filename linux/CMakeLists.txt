@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridge VERSION 1.0.0 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,7 +43,7 @@ FetchContent_MakeAvailable(webview)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PULSE REQUIRED libpulse libpulse-simple)
 
-add_executable(audiobridge
+add_executable(audiobridge-server
     src/main.cpp
     src/audio_capture.cpp
     src/audio_render.cpp
@@ -54,7 +54,7 @@ add_executable(audiobridge
     ../common/dtls_session.cpp
 )
 
-target_include_directories(audiobridge PRIVATE
+target_include_directories(audiobridge-server PRIVATE
     ${opus_SOURCE_DIR}/include
     ${PULSE_INCLUDE_DIRS}
     ${mbedtls_SOURCE_DIR}/include
@@ -62,7 +62,7 @@ target_include_directories(audiobridge PRIVATE
     src
 )
 
-target_link_libraries(audiobridge PRIVATE
+target_link_libraries(audiobridge-server PRIVATE
     opus
     webview::core
     ${PULSE_LIBRARIES}
@@ -72,6 +72,6 @@ target_link_libraries(audiobridge PRIVATE
     pthread
 )
 
-target_compile_definitions(audiobridge PRIVATE
+target_compile_definitions(audiobridge-server PRIVATE
     NOMINMAX
 )

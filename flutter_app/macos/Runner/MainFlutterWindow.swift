@@ -9,6 +9,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    AudioBridgePlugin.register(with: flutterViewController.registrar(forPlugin: "AudioBridgePlugin"))
 
     super.awakeFromNib()
   }
