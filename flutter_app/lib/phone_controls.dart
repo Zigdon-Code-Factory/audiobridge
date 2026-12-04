@@ -37,6 +37,7 @@ class LabeledSurfaceButton extends StatelessWidget {
 class PhoneAudioControls extends StatefulWidget {
   const PhoneAudioControls({
     super.key,
+    this.desktopClient = false,
     required this.canControlMedia,
     this.mediaBusy = false,
     this.mediaUnavailableMessage =
@@ -58,12 +59,14 @@ class PhoneAudioControls extends StatefulWidget {
     required this.onPlayPause,
     required this.onNext,
     required this.onToggleMic,
+    this.onMicMute,
     required this.onToggleMute,
     required this.onVolume,
     required this.onMicSource,
     required this.onDisconnect,
   });
 
+  final bool desktopClient;
   final bool canControlMedia;
   final bool mediaBusy;
   final String mediaUnavailableMessage;
@@ -84,6 +87,7 @@ class PhoneAudioControls extends StatefulWidget {
   final VoidCallback onPlayPause;
   final VoidCallback onNext;
   final VoidCallback onToggleMic;
+  final VoidCallback? onMicMute;
   final VoidCallback onToggleMute;
   final ValueChanged<double> onVolume;
   final ValueChanged<String> onMicSource;
@@ -159,7 +163,7 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
         Semantics(
           header: true,
           child: Text(
-            'Phone audio',
+            widget.desktopClient ? 'Client audio' : 'Phone audio',
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
@@ -170,14 +174,14 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
                 widget.micUnknown
                     ? 'Stop microphone to confirm it is off'
                     : widget.micWaiting || (!widget.micAllowed && widget.recording)
-                    ? 'Stop phone microphone'
-                    : micActive
-                    ? 'Turn phone microphone off'
+                    ? (widget.desktopClient ? 'Stop client microphone' : 'Stop phone microphone')
+                    : (micActive || (widget.desktopClient && widget.recording))
+                    ? (widget.desktopClient ? 'Turn client microphone off' : 'Turn phone microphone off')
                     : !widget.micAllowed
-                    ? 'Another phone owns microphone return'
-                    : 'Turn phone microphone on',
+                    ? (widget.desktopClient ? 'Another client owns microphone return' : 'Another phone owns microphone return')
+                    : (widget.desktopClient ? 'Turn client microphone on' : 'Turn phone microphone on'),
             child: Semantics(
-              toggled: widget.micUnknown ? null : micActive,
+              toggled: widget.micUnknown ? null : (widget.desktopClient ? widget.recording : micActive),
               value:
                   widget.micUnknown
                       ? 'State unknown. Last confirmed: ${micActive ? 'On' : 'Off'}'
@@ -202,9 +206,11 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
                           (!widget.micAllowed && widget.recording)
                       ? 'Stop microphone'
                       : !widget.micAllowed
-                      ? 'Mic on first phone'
+                      ? (widget.desktopClient ? 'Mic on another client' : 'Mic on first phone')
                       : widget.micWaiting
                       ? 'Mic waiting for input'
+                      : widget.desktopClient && widget.recording && widget.micMuted
+                      ? 'Mic muted (stop)'
                       : micActive
                       ? 'Mic On'
                       : 'Mic Off',
@@ -217,6 +223,18 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
             ),
           ),
         ),
+        if (widget.onMicMute != null && widget.recording)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: OutlinedButton.icon(
+              key: const ValueKey('clientMicMute'),
+              onPressed: widget.micAllowed && !widget.micBusy && !widget.micUnknown && !widget.micWaiting
+                  ? widget.onMicMute
+                  : null,
+              icon: Icon(widget.micMuted ? Icons.mic_rounded : Icons.mic_off_rounded),
+              label: Text(widget.micMuted ? 'Unmute microphone' : 'Mute microphone'),
+            ),
+          ),
         if (widget.micMessage.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -282,7 +300,7 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
               (context, child) => InputDecorator(
                 isFocused: _sourceFocus.hasFocus,
                 decoration: InputDecoration(
-                  labelText: 'Phone microphone source',
+                  labelText: widget.desktopClient ? 'Client microphone source' : 'Phone microphone source',
                   border: const OutlineInputBorder(),
                   enabled:
                       widget.micAllowed &&
@@ -297,18 +315,18 @@ class _PhoneAudioControlsState extends State<PhoneAudioControls> {
                     isExpanded: true,
                     isDense: false,
                     itemHeight: null,
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                         value: 'auto',
-                        child: Text('Mic: Auto (BT if available)'),
+                        child: Text(widget.desktopClient ? 'Mic: System default' : 'Mic: Auto (BT if available)'),
                       ),
-                      DropdownMenuItem(
+                      const DropdownMenuItem(
                         value: 'bluetooth',
                         child: Text('Mic: Bluetooth'),
                       ),
                       DropdownMenuItem(
                         value: 'phone',
-                        child: Text('Mic: Phone'),
+                        child: Text(widget.desktopClient ? 'Mic: Local (non-Bluetooth)' : 'Mic: Phone'),
                       ),
                     ],
                     onChanged:

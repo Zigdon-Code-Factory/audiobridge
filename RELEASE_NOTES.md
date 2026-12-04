@@ -1,4 +1,57 @@
-# AudioBridge 0.2.9
+# AudioBridge 0.3.1
+
+## New in 0.3.1
+
+- **iOS Client:** full native iPhone/iPad Flutter client backed by CoreAudio RemoteIO playback and microphone capture, shared C++ DTLS/Opus/PCM engine (`common/client_*`), manual PC-by-IP discovery, and persistent pairing.
+- **macOS Client:** full native macOS Flutter client (`AudioBridge Client.app`) wired directly to CoreAudio (`DefaultOutput` playback + `HALOutput` + `AudioConverterRef` microphone capture) with the same encrypted streaming, latency telemetry, and desktop controls experience.
+- **macOS Server fixes:** fixed Apple Silicon Opus 1.5.2 NEON builds, CoreAudio callback declarations, and UDP stream port binding in `audiobridge-server`.
+- **Standardized Client & Server naming:** standardized app titles, binaries, bundles, and release artifacts across all platforms (`AudioBridge Client` / `audiobridge-client`, `AudioBridge Server` / `audiobridge-server` / `audiobridge-server.exe`) while keeping bundle identifiers (`com.audiobridge.audiobridge`), pairings, and settings unchanged.
+- **Android build 17** upgrades build 16 using the existing signing identity.
+
+### Upgrading from 0.3.0 or earlier
+
+- **Windows & Android:** upgrading from 0.3.0 or earlier requires a **one-time manual installation** because 0.3.1 standardized executable and release asset names (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`, `AudioBridge-Client-Android.apk`). Close the app, extract the full Windows ZIP over your existing folder (or install the Android APK directly) to preserve your settings and pairings; future updates from 0.3.1 onward will use in-app **App updates** as usual.
+- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 via **App updates**.
+
+## AudioBridge 0.3.0
+
+## New in 0.3.0
+
+- **Linux streaming server:** native x64 builds for Ubuntu 24.04, Debian 12
+  and Arch Linux, with the current desktop workspace, encrypted eight-device
+  streaming, PCM/Opus, low-latency frame settings and per-device permissions.
+- **Linux Flutter receiver:** receive PC audio and return microphone audio
+  using the existing encrypted protocol, with native PulseAudio/PipeWire audio,
+  desktop controls, direct-IP discovery and persistent pairing.
+- **Linux call routing:** use AudioBridge's virtual microphone in calling apps,
+  or select a physical microphone on the streaming PC. AudioBridge does not
+  require a Windows driver on Linux.
+- **Shared voice processing:** CPU cleanup models, voice gate, low cut, makeup
+  gain, live timing and microphone-check recordings. An optional Ubuntu
+  CUDA-runtime build and external AMD-compatible ONNX Runtime builds expose
+  provider-specific acceleration when supported.
+- The Windows and Android applications retain the existing 0.2.9 functionality.
+  Android build 16 upgrades build 15 using the existing signing identity.
+
+### Installation
+
+Extract the complete archive for your distribution. Run
+`bundle/audiobridge-server` for the streaming PC or
+`bundle/audiobridge-client` for the receiver. Keep the bundled libraries and
+models together. Follow the [Linux server guide](linux/README.md) and
+[Linux client guide](flutter_app/linux/README.md) for runtime dependencies.
+The standard Linux server bundles support verified in-app updates; GPU/custom
+server bundles and the Linux receiver are updated manually.
+
+### Validation limits
+
+Ubuntu 24.04, Debian 12 and Arch were tested using Linux userspace toolchains,
+synthetic audio, encrypted loopback transport and virtual displays. This is not
+certification of physical Bluetooth devices, long-duration Wi-Fi performance
+or real-GPU inference. The CUDA runtime was built and tested without an
+available GPU. See [Linux parity review](linux/PARITY.md).
+
+## AudioBridge 0.2.9
 
 Open **Audio Processing → Model & rendering device** on Windows to select a cleanup model and see its recommended processor.
 

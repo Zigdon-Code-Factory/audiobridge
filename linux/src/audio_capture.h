@@ -1,46 +1,52 @@
 #pragma once
+#include "pulse_connection.h"
 #include <functional>
 #include <atomic>
 #include <thread>
-#include <cstdint>
+#include <condition_variable>
+#include <mutex>
 #include <deque>
-#include <vector>
 #include <string>
+#include <vector>
 
-struct AudioDeviceInfo {
-    std::wstring id;
-    std::wstring name;
-};
-
+struct AudioDeviceInfo { std::wstring id, name; };
 class AudioCapture {
 public:
-    using FrameCallback = std::function<void(const float* data, uint32_t frameCount)>;
-
-    AudioCapture();
-    ~AudioCapture();
-
-    static std::vector<AudioDeviceInfo> getDevices();
-
-    bool initialize(const std::wstring& deviceId = L"");
+    using FrameCallback = std::function<void(const float*, uint32_t)>;
+    ~AudioCapture() { cleanup(); }
+    static std::vector<AudioDeviceInfo> getDevices(bool loopback=true);
+    static std::wstring getDefaultDeviceName(bool loopback=true);
+    bool initialize(const std::wstring& id=L"", bool loopback=true);
     void cleanup();
     bool start(FrameCallback callback);
     void stop();
-
-    void setOnDeviceInvalidated(std::function<void()> cb) { onDeviceInvalidated_ = cb; }
-
-    uint32_t getSampleRate() const { return sampleRate_; }
-    uint32_t getChannels() const { return channels_; }
-
+    void setFrameSize(uint32_t samples) {
+        if (samples==120 || samples==240 || samples==480 || samples==960) quantum_=samples;
+        cv_.notify_one();
+    }
+    void setOnDeviceInvalidated(std::function<void()> cb) { invalidated_=std::move(cb); }
+    uint32_t getSampleRate() const { return 48000; }
+    uint32_t getChannels() const { return 2; }
+    bool isUsingKernelTap() const { return false; } // native Pulse/PipeWire route
+    bool isRunning() const { return running_; }
+    bool hasFailed() const { return failed_; }
+    long lastError() const { return error_; }
+    bool isLoopback() const { return loopback_; }
 private:
-    void captureThread();
-
-    uint32_t sampleRate_ = 48000;
-    uint32_t channels_ = 2;
-
+    void fail();
+    void read(pa_stream* stream);
+    void dispatch();
+    PulseConnection pulse_;
+    pa_stream* stream_=nullptr;
+    std::string source_, defaultId_;
+    bool loopback_=true, defaultRoute_=true;
+    std::atomic<bool> running_{false}, failed_{false};
+    std::atomic<long> error_{0};
+    std::atomic<uint32_t> quantum_{120};
     FrameCallback callback_;
-    std::atomic<bool> running_{false};
-    std::thread thread_;
-    std::function<void()> onDeviceInvalidated_;
-
-    std::string pulseDeviceName_; // PulseAudio source name
+    std::function<void()> invalidated_;
+    std::thread worker_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<float> pending_;
 };

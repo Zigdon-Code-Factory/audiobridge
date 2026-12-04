@@ -1,8 +1,9 @@
 param(
-    [string]$Version = '0.2.9',
+    [string]$Version = '0.3.1',
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.2.9'),
-    [string]$VisualStudioDirectory = ''
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.3.1'),
+    [string]$VisualStudioDirectory = '',
+    [string]$DependencyDirectory = (Join-Path $PSScriptRoot 'build/_deps')
 )
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path $PSScriptRoot -Parent
@@ -46,7 +47,7 @@ $dependencies = @{
 foreach ($name in $dependencies.Keys) {
     $destination = Join-Path $licenses $name
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('build/_deps/' + $dependencies[$name])) -Destination (Join-Path $destination 'LICENSE')
+    Copy-Item -LiteralPath (Join-Path $DependencyDirectory $dependencies[$name]) -Destination (Join-Path $destination 'LICENSE')
 }
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
 $visualStudio = $VisualStudioDirectory

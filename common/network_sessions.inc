@@ -57,7 +57,7 @@ void Network::streamThread() {
                     onMediaInfoRequest_();
                 break;
             case SecureServer::Kind::Remote:
-#ifdef _WIN32
+#if defined(_WIN32) || defined(AUDIOBRIDGE_LINUX_SERVER)
                 {
                     std::lock_guard<std::mutex> lock(controlsMutex_);
                     if (controls_.size() < 32) controls_.push_back(event);
@@ -147,7 +147,7 @@ void Network::rejectPeer(const std::string &token) {
     if (sessions_)
         sessions_->approve(token, false);
 }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(AUDIOBRIDGE_LINUX_SERVER)
 bool Network::revokePeer(const std::string &id) {
     bool saved = true;
 #else
@@ -155,7 +155,7 @@ void Network::revokePeer(const std::string &id) {
 #endif
     const auto persist = [&] {
         std::lock_guard<std::mutex> lock(peersMutex_);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(AUDIOBRIDGE_LINUX_SERVER)
         const auto found = approvedPeers_.find(id);
         if (found == approvedPeers_.end()) return;
         const auto previous = found->second;
@@ -171,7 +171,7 @@ void Network::revokePeer(const std::string &id) {
         sessions_->revoke(id, persist);
     else
         persist();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(AUDIOBRIDGE_LINUX_SERVER)
     return saved;
 #endif
 }

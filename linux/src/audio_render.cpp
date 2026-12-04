@@ -1,169 +1,72 @@
 #include "audio_render.h"
-#include <pulse/simple.h>
-#include <pulse/error.h>
-#include <pulse/pulseaudio.h>
-#include <cstdio>
-#include <cstring>
+#include "linux_platform.h"
+#include <array>
+#include <algorithm>
 
-static std::string wideToUtf8(const std::wstring& ws) {
-    if (ws.empty()) return "";
-    std::string s;
-    s.reserve(ws.size());
-    for (wchar_t wc : ws) {
-        if (wc < 0x80) s += (char)wc;
-        else s += '?';
+std::vector<std::pair<std::wstring,std::wstring>> AudioRender::getDevices(){
+    auto ds=PulseConnection::devices();
+    std::vector<std::pair<std::wstring,std::wstring>> result;
+    for(const auto& d:ds.sinks) if(!d.virtualMic) result.emplace_back(LinuxPlatform::wide(d.id),LinuxPlatform::wide(d.name));
+    return result;
+}
+bool AudioRender::initialize(const std::wstring& id){
+    cleanup(); defaultRoute_=id.empty();
+    if(!pulse_.open()) return false;
+    PulseDevices ds; pulse_.lock(); bool ok=pulse_.devicesLocked(ds); pulse_.unlock();
+    if(!ok) return false;
+    sink_=id.empty()?ds.defaultSink:LinuxPlatform::utf8(id);
+    for(const auto& d:ds.sinks) if(d.id==sink_ && (!id.empty() || !d.virtualMic))return true;
+    sink_.clear(); pulse_.close(); return false;
+}
+bool AudioRender::start(){
+    if(running_||sink_.empty()||!pulse_.open())return false;
+    pulse_.lock(); running_=true;
+    pa_sample_spec spec{PA_SAMPLE_FLOAT32LE,48000,1};
+    stream_=pa_stream_new(pulse_.context(),"Microphone return",&spec,nullptr);
+    bool ok=false;
+    if(stream_){
+        pa_stream_set_state_callback(stream_,[](pa_stream* s,void* data){if(!PA_STREAM_IS_GOOD(pa_stream_get_state(s)))static_cast<AudioRender*>(data)->fail();},this);
+        pa_stream_set_write_callback(stream_,[](pa_stream* s,size_t n,void* data){static_cast<AudioRender*>(data)->write(s,n);},this);
+        pa_buffer_attr attr{11520,3840,0,960,UINT32_MAX};
+        auto flags=static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY|PA_STREAM_DONT_MOVE);
+        ok=pa_stream_connect_playback(stream_,sink_.c_str(),&attr,flags,nullptr,nullptr)>=0 && pulse_.streamReadyLocked(stream_);
     }
-    return s;
-}
-
-static std::wstring utf8ToWide(const std::string& s) {
-    std::wstring ws;
-    ws.reserve(s.size());
-    for (char c : s) ws += (wchar_t)(unsigned char)c;
-    return ws;
-}
-
-AudioRender::AudioRender() {}
-
-AudioRender::~AudioRender() {
-    stop();
-    cleanup();
-}
-
-static void sinkInfoCallback(pa_context*, const pa_sink_info* info, int eol, void* userdata) {
-    if (eol > 0 || !info) return;
-    auto* devices = static_cast<std::vector<std::pair<std::wstring, std::wstring>>*>(userdata);
-    devices->push_back({utf8ToWide(info->name), utf8ToWide(info->description)});
-}
-
-std::vector<std::pair<std::wstring, std::wstring>> AudioRender::getDevices() {
-    std::vector<std::pair<std::wstring, std::wstring>> devices;
-
-    pa_mainloop* ml = pa_mainloop_new();
-    pa_context* ctx = pa_context_new(pa_mainloop_get_api(ml), "audiobridge-enum");
-
-    if (pa_context_connect(ctx, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-        pa_context_unref(ctx);
-        pa_mainloop_free(ml);
-        return devices;
+    if(!ok){running_=false;pulseCloseStream(stream_);}
+    else if(defaultRoute_){
+        pa_context_set_subscribe_callback(pulse_.context(),[](pa_context* c,pa_subscription_event_type_t event,uint32_t,void* data){
+            if((event&PA_SUBSCRIPTION_EVENT_FACILITY_MASK)!=PA_SUBSCRIPTION_EVENT_SERVER)return;
+            if(auto* op=pa_context_get_server_info(c,[](pa_context*,const pa_server_info* i,void* data){
+                auto* self=static_cast<AudioRender*>(data);
+                if(i&&i->default_sink_name&&self->running_&&self->sink_!=i->default_sink_name&&self->invalidated_)self->invalidated_();
+            },data))pa_operation_unref(op);
+        },this);
+        if(auto* op=pa_context_subscribe(pulse_.context(),PA_SUBSCRIPTION_MASK_SERVER,nullptr,nullptr))pa_operation_unref(op);
     }
-
-    while (true) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-        auto state = pa_context_get_state(ctx);
-        if (state == PA_CONTEXT_READY) break;
-        if (!PA_CONTEXT_IS_GOOD(state)) {
-            pa_context_unref(ctx);
-            pa_mainloop_free(ml);
-            return devices;
-        }
+    if(ok){auto size=pa_stream_writable_size(stream_);if(size!=size_t(-1)&&size)write(stream_,size);}
+    pulse_.unlock();return ok&&running_;
+}
+void AudioRender::write(pa_stream* stream,size_t bytes){
+    std::array<float,960> samples{};
+    while(bytes>=sizeof(float)){
+        const auto count=std::min(bytes/sizeof(float),samples.size());
+        {std::lock_guard<std::mutex> lock(mutex_);
+         for(size_t i=0;i<count;++i){if(buffer_.empty())samples[i]=0.f;else{samples[i]=buffer_.front();buffer_.pop_front();}}}
+        const auto size=count*sizeof(float);
+        if(pa_stream_write(stream,samples.data(),size,nullptr,0,PA_SEEK_RELATIVE)<0){fail();return;}
+        bytes-=size;
     }
-
-    pa_operation* op = pa_context_get_sink_info_list(ctx, sinkInfoCallback, &devices);
-    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-    }
-    pa_operation_unref(op);
-
-    pa_context_disconnect(ctx);
-    pa_context_unref(ctx);
-    pa_mainloop_free(ml);
-
-    return devices;
 }
-
-bool AudioRender::initialize(const std::wstring& deviceId) {
-    if (!deviceId.empty()) {
-        pulseDeviceName_ = wideToUtf8(deviceId);
-    } else {
-        pulseDeviceName_ = ""; // default sink
-    }
-    return true;
+void AudioRender::pushAudio(const float* data,uint32_t count){
+    if(!data||!running_)return;
+    std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);if(!lock)return;
+    constexpr size_t cap=4800;
+    auto skip=count>cap?count-cap:0;
+    while(buffer_.size()+count-skip>cap&&!buffer_.empty())buffer_.pop_front();
+    buffer_.insert(buffer_.end(),data+skip,data+count);
 }
-
-void AudioRender::cleanup() {
-    stop();
+void AudioRender::fail(){if(running_.exchange(false)&&invalidated_)invalidated_();}
+void AudioRender::stop(){
+    running_=false;if(stream_){pulse_.lock();pulseCloseStream(stream_);pulse_.unlock();}
+    std::lock_guard<std::mutex> guard(mutex_);buffer_.clear();
 }
-
-bool AudioRender::start() {
-    if (running_) return false;
-    running_ = true;
-    thread_ = std::thread(&AudioRender::renderThread, this);
-    return true;
-}
-
-void AudioRender::stop() {
-    running_ = false;
-    if (thread_.joinable()) thread_.join();
-}
-
-void AudioRender::pushAudio(const float* data, uint32_t frameCount) {
-    std::lock_guard<std::mutex> lock(bufferMutex_);
-    audioBuffer_.insert(audioBuffer_.end(), data, data + frameCount);
-}
-
-void AudioRender::renderThread() {
-    pa_sample_spec ss;
-    ss.format = PA_SAMPLE_FLOAT32LE;
-    ss.rate = 48000;
-    ss.channels = 1; // mono from mic decoder
-
-    pa_buffer_attr bufattr;
-    memset(&bufattr, 0, sizeof(bufattr));
-    bufattr.maxlength = (uint32_t)-1;
-    bufattr.tlength = 480 * sizeof(float); // 10ms target latency
-    bufattr.prebuf = (uint32_t)-1;
-    bufattr.minreq = (uint32_t)-1;
-
-    int error = 0;
-    const char* device = pulseDeviceName_.empty() ? nullptr : pulseDeviceName_.c_str();
-
-    pa_simple* s = pa_simple_new(
-        nullptr,
-        "AudioBridge",
-        PA_STREAM_PLAYBACK,
-        device,
-        "Audio Render",
-        &ss,
-        nullptr,
-        &bufattr,
-        &error
-    );
-
-    if (!s) {
-        printf("pa_simple_new() playback failed: %s\n", pa_strerror(error));
-        running_ = false;
-        return;
-    }
-
-    const int chunkSize = 480; // 10ms at 48kHz mono
-    float buf[chunkSize];
-
-    while (running_) {
-        bool hasData = false;
-        {
-            std::lock_guard<std::mutex> lock(bufferMutex_);
-            if (audioBuffer_.size() >= (size_t)chunkSize) {
-                memcpy(buf, audioBuffer_.data(), chunkSize * sizeof(float));
-                audioBuffer_.erase(audioBuffer_.begin(), audioBuffer_.begin() + chunkSize);
-                hasData = true;
-            }
-        }
-
-        if (hasData) {
-            if (pa_simple_write(s, buf, chunkSize * sizeof(float), &error) < 0) {
-                printf("pa_simple_write() failed: %s\n", pa_strerror(error));
-                break;
-            }
-        } else {
-            // No data — write silence to keep stream alive
-            memset(buf, 0, sizeof(buf));
-            if (pa_simple_write(s, buf, chunkSize * sizeof(float), &error) < 0) {
-                break;
-            }
-        }
-    }
-
-    pa_simple_drain(s, &error);
-    pa_simple_free(s);
-}
+void AudioRender::cleanup(){stop();pulse_.close();sink_.clear();}

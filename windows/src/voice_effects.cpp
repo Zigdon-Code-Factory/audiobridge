@@ -23,6 +23,13 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#ifndef _WIN32
+#include <codecvt>
+#include <locale>
+#include <fstream>
+#include <sys/resource.h>
+#include <dlfcn.h>
+#endif
 
 namespace {
 constexpr size_t DefaultHop = 512, Rate = 48000, MaxClip = 10 * Rate;
@@ -129,7 +136,19 @@ uint64_t fileTimeTo100ns(const FILETIME& ft) {
     return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
 }
 #else
-std::string readCpuName() { return "CPU"; }
+std::string wideToUtf8(const wchar_t* text) {
+    if (!text) return {};
+    return std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(text);
+}
+std::string readCpuName() {
+    std::ifstream cpu("/proc/cpuinfo");
+    std::string line;
+    while(std::getline(cpu,line)) if(line.rfind("model name",0)==0 || line.rfind("Hardware",0)==0){
+        const auto pos=line.find(':');
+        if(pos!=std::string::npos) return line.substr(pos+1+ (pos+1<line.size()&&line[pos+1]==' '));
+    }
+    return "CPU";
+}
 unsigned logicalCpuCount() {
     const unsigned n = std::thread::hardware_concurrency();
     return n > 0 ? n : 1u;
@@ -200,6 +219,108 @@ Ort::SessionOptions dmlSessionOptions(int deviceId) {
     Ort::ThrowOnError(dmlApi->SessionOptionsAppendExecutionProvider_DML(options, deviceId));
     return options;
 }
+#endif
+
+
+#ifndef _WIN32
+struct LinuxGpu {
+    VoiceGpuDevice device;
+    std::string provider;
+    int ordinal;
+};
+std::vector<LinuxGpu> linuxGpus() {
+    const auto providers=Ort::GetAvailableProviders();
+    const auto available=[&](const char* name){return std::find(providers.begin(),providers.end(),name)!=providers.end();};
+    std::vector<LinuxGpu> result;
+    auto probe=[&](const char* library,const char* provider,bool cuda) {
+        void* lib=dlopen(library,RTLD_LAZY|RTLD_LOCAL);
+        if(!lib)return;
+        using Count=int(*)(int*);
+        using Name=int(*)(char*,int,int);
+        using Memory=int(*)(size_t*,int);
+        auto count=reinterpret_cast<Count>(dlsym(lib,cuda?"cuDeviceGetCount":"hipGetDeviceCount"));
+        auto name=reinterpret_cast<Name>(dlsym(lib,cuda?"cuDeviceGetName":"hipDeviceGetName"));
+        auto memory=reinterpret_cast<Memory>(dlsym(lib,cuda?"cuDeviceTotalMem_v2":"hipDeviceTotalMem"));
+        int n=0;
+        bool initialized=true;
+        if(cuda){auto init=reinterpret_cast<int(*)(unsigned)>(dlsym(lib,"cuInit"));initialized=init&&init(0)==0;}
+        else{auto init=reinterpret_cast<int(*)(unsigned)>(dlsym(lib,"hipInit"));initialized=!init||init(0)==0;}
+        if(initialized&&count&&name&&memory&&count(&n)==0){
+            for(int i=0;i<n&&result.size()<32;++i){
+                char deviceName[256]{};size_t bytes=0;
+                if(name(deviceName,sizeof(deviceName),i)!=0||memory(&bytes,i)!=0)continue;
+                VoiceGpuDevice device;
+                device.id=static_cast<int>(result.size());
+                device.name=std::string(deviceName)+" ("+provider+")";
+                device.vramMb=bytes/(1024ULL*1024ULL);
+                device.integrated=device.vramMb>0&&device.vramMb<4096;
+                result.push_back({device,provider,i});
+            }
+        }
+        dlclose(lib);
+    };
+    if(available("CUDAExecutionProvider"))probe("libcuda.so.1","CUDA",true);
+    if(available("ROCMExecutionProvider"))probe("libamdhip64.so","ROCm",false);
+    else if(available("MIGraphXExecutionProvider"))probe("libamdhip64.so","MIGraphX",false);
+    return result;
+}
+int resolveGpuDeviceId(int requested) {
+    const auto devices=linuxGpus();
+    if(devices.empty())throw std::runtime_error("No supported Linux GPU provider/device; install a CUDA or ROCm/MIGraphX ONNX Runtime build or choose CPU");
+    if(requested>=0)for(const auto& d:devices)if(d.device.id==requested)return requested;
+    return std::max_element(devices.begin(),devices.end(),[](const auto& a,const auto& b){return a.device.vramMb<b.device.vramMb;})->device.id;
+}
+LinuxGpu linuxGpu(int id) {
+    for(auto d:linuxGpus())if(d.device.id==id)return d;
+    throw std::runtime_error("Selected Linux GPU is no longer available");
+}
+std::string gpuDeviceName(int deviceId) { return linuxGpu(deviceId).device.name; }
+Ort::SessionOptions linuxGpuSessionOptions(int deviceId) {
+    const auto d=linuxGpu(deviceId);
+    auto options=sessionOptions(2);
+    options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    options.DisableMemPattern();
+    if(d.provider=="CUDA"){
+        OrtCUDAProviderOptions p{};p.device_id=d.ordinal;options.AppendExecutionProvider_CUDA(p);
+    }else if(d.provider=="ROCm"){
+        OrtROCMProviderOptions p{};p.device_id=d.ordinal;options.AppendExecutionProvider_ROCM(p);
+    }else{
+        OrtMIGraphXProviderOptions p{};p.device_id=d.ordinal;options.AppendExecutionProvider_MIGraphX(p);
+    }
+    return options;
+}
+std::filesystem::path modelPathFromWide(const std::wstring& path) {
+    return std::filesystem::path(wideToUtf8(path.c_str()));
+}
+// DRM fdinfo reports process-owned cumulative engine time on supported kernels.
+// Deduplicate duplicated descriptors from the same DRM client.
+std::map<std::string,uint64_t> gpuEngineTimes() {
+    std::map<std::string,uint64_t> result;
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it("/proc/self/fdinfo",ec),end;!ec&&it!=end;it.increment(ec)){
+        std::ifstream info(it->path());
+        std::string line,client,device;
+        std::vector<std::pair<std::string,uint64_t>> engines;
+        while(std::getline(info,line)){
+            auto sep=line.find(':');if(sep==std::string::npos)continue;
+            auto key=line.substr(0,sep),value=line.substr(sep+1);
+            if(key=="drm-client-id")client=value;
+            else if(key=="drm-pdev")device=value;
+            else if(key.rfind("drm-engine-",0)==0){
+                std::istringstream in(value);uint64_t time;std::string unit;
+                if(in>>time>>unit&&unit=="ns")engines.emplace_back(key,time);
+            }
+        }
+        if(client.empty())continue;
+        for(const auto& [key,time]:engines){
+            auto id=device+"|"+client+"|"+key;
+            result[id]=std::max(result[id],time);
+        }
+    }
+    return result;
+}
+#else
+std::filesystem::path modelPathFromWide(const std::wstring& path) { return std::filesystem::path(path); }
 #endif
 
 // Self-contained 960-point (64 x 15) real FFT/IRFFT and Vorbis window for DPDFNet8 HR.
@@ -526,7 +647,7 @@ struct VoiceDsp::Impl {
 
     explicit Impl(const std::wstring& dir, int initialModel, int initialGpu)
         : modelDir(dir),
-          vad(environment(), (std::filesystem::path(dir)/L"silero_vad.onnx").c_str(), sessionOptions(1)) {
+          vad(environment(), (modelPathFromWide(dir)/"silero_vad.onnx").c_str(), sessionOptions(1)) {
         if (initialModel >= 0) {
             const int clamped = std::clamp(initialModel, 0, VoiceSettings::ModelCount - 1);
             ensureModel(clamped, initialGpu);
@@ -592,6 +713,9 @@ struct VoiceDsp::Impl {
 #ifdef AUDIOBRIDGE_HAS_DIRECTML
             const int targetDev = resolveDmlDeviceId(gpuDevice);
             if (!inworld || inworldDeviceId != targetDev) loadInworld(targetDev);
+#elif !defined(_WIN32)
+            const int targetDev = resolveGpuDeviceId(gpuDevice);
+            if (!inworld || inworldDeviceId != targetDev) loadInworld(targetDev);
 #else
             (void)gpuDevice;
             if (!inworld) loadInworld(0);
@@ -606,7 +730,7 @@ struct VoiceDsp::Impl {
 
     void loadDfn() {
         auto session = std::make_unique<Ort::Session>(
-            environment(), (std::filesystem::path(modelDir)/L"deepfilternet3_streaming.onnx").c_str(), sessionOptions(1));
+            environment(), (modelPathFromWide(modelDir)/"deepfilternet3_streaming.onnx").c_str(), sessionOptions(1));
         Ort::AllocatorWithDefaultOptions allocator;
         std::vector<std::string> inNames, outNames;
         std::vector<std::vector<int64_t>> shapes;
@@ -639,19 +763,31 @@ struct VoiceDsp::Impl {
 #ifdef AUDIOBRIDGE_HAS_DIRECTML
             deviceId = resolveDmlDeviceId(requestedGpu);
             options = dmlSessionOptions(deviceId);
+#elif !defined(_WIN32)
+            deviceId=resolveGpuDeviceId(requestedGpu);
+            options=linuxGpuSessionOptions(deviceId);
 #else
             throw std::runtime_error("GPU noise removal requires a DirectML build");
 #endif
         }
         std::unique_ptr<Ort::Session> session;
+#ifdef _WIN32
         if (resource) {
             const auto entry = FindResourceW(nullptr, resource, MAKEINTRESOURCEW(10));
             const auto size = entry ? SizeofResource(nullptr, entry) : 0;
             const auto data = entry ? LockResource(LoadResource(nullptr, entry)) : nullptr;
             if (!data || !size) throw std::runtime_error("Missing embedded " + wideToUtf8(filename));
             session = std::make_unique<Ort::Session>(environment(), data, size, options);
-        } else {
-            const auto modelPath = std::filesystem::path(modelDir) / filename;
+        } else
+#else
+        (void)resource;
+        // The DML exports contain platform-specific graph choices. Linux
+        // GPU providers run the same portable waveform weights as CPU.
+        if (model==VoiceSettings::ModelFastEnhancerV5Gpu) filename=L"fastenhancer_zoom_ft_v5.onnx";
+        if (model==VoiceSettings::ModelFastEnhancerOpenAlGpu) filename=L"fastenhancer_openal.onnx";
+#endif
+        {
+            const auto modelPath = modelPathFromWide(modelDir) / modelPathFromWide(filename);
             if (!std::filesystem::exists(modelPath))
                 throw std::runtime_error("Missing voice-models/" + wideToUtf8(filename));
             session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), options);
@@ -692,7 +828,7 @@ struct VoiceDsp::Impl {
 
     void loadDpdfNet() {
         auto session = std::make_unique<Ort::Session>(
-            environment(), (std::filesystem::path(modelDir)/L"dpdfnet8_48khz_hr.onnx").c_str(), sessionOptions(2));
+            environment(), (modelPathFromWide(modelDir)/"dpdfnet8_48khz_hr.onnx").c_str(), sessionOptions(2));
         Ort::AllocatorWithDefaultOptions allocator;
         if (session->GetInputCount() < 2 || session->GetOutputCount() < 2)
             throw std::runtime_error("Unsupported DPDFNet8 HR model signature");
@@ -733,15 +869,19 @@ struct VoiceDsp::Impl {
     }
 
     void loadInworld(int deviceId) {
-#ifndef AUDIOBRIDGE_HAS_DIRECTML
+#if !defined(AUDIOBRIDGE_HAS_DIRECTML) && defined(_WIN32)
         (void)deviceId;
         throw std::runtime_error("Inworld Realtime (GPU) requires a DirectML build");
 #else
         releaseInworld();
-        const auto modelPath = std::filesystem::path(modelDir) / L"inworld_realtime_fp16.onnx";
+        const auto modelPath = modelPathFromWide(modelDir) / "inworld_realtime_fp16.onnx";
         if (!std::filesystem::exists(modelPath))
             throw std::runtime_error("Missing voice-models/inworld_realtime_fp16.onnx");
+        #ifdef AUDIOBRIDGE_HAS_DIRECTML
         auto session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), dmlSessionOptions(deviceId));
+#else
+        auto session = std::make_unique<Ort::Session>(environment(), modelPath.c_str(), linuxGpuSessionOptions(deviceId));
+#endif
         Ort::AllocatorWithDefaultOptions allocator;
         std::vector<std::string> inNames, outNames;
         std::vector<std::vector<int64_t>> stateShapes;
@@ -754,6 +894,7 @@ struct VoiceDsp::Impl {
             throw std::runtime_error("Unsupported Inworld Realtime model signature");
         std::unique_ptr<Ort::MemoryInfo> dmlMem;
         std::unique_ptr<Ort::Allocator> dmlAlloc;
+#ifdef AUDIOBRIDGE_HAS_DIRECTML
         try {
             dmlMem = std::make_unique<Ort::MemoryInfo>("DML", OrtDeviceAllocator, deviceId, OrtMemTypeDefault);
             dmlAlloc = std::make_unique<Ort::Allocator>(*session, *dmlMem);
@@ -762,6 +903,17 @@ struct VoiceDsp::Impl {
             dmlMem = std::make_unique<Ort::MemoryInfo>("DML", OrtDeviceAllocator, 0, OrtMemTypeDefault);
             dmlAlloc = std::make_unique<Ort::Allocator>(*session, *dmlMem);
         }
+#else
+        const auto gpu=linuxGpu(deviceId);
+        try {
+            const char* memoryName=gpu.provider=="CUDA"?"Cuda":"Hip";
+            dmlMem=std::make_unique<Ort::MemoryInfo>(memoryName,OrtDeviceAllocator,gpu.ordinal,OrtMemTypeDefault);
+            dmlAlloc=std::make_unique<Ort::Allocator>(*session,*dmlMem);
+        } catch(const Ort::Exception&) {
+            dmlMem=std::make_unique<Ort::MemoryInfo>(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault));
+            dmlAlloc=std::make_unique<Ort::Allocator>(*session,*dmlMem);
+        }
+#endif
 
         std::vector<std::vector<Ort::Float16_t>> zero16(14);
         std::vector<std::vector<float>> zero32(14);
@@ -1098,6 +1250,10 @@ VoiceDsp::~VoiceDsp()=default;
 std::vector<VoiceGpuDevice> VoiceDsp::enumerateGpuDevices() {
 #ifdef AUDIOBRIDGE_HAS_DIRECTML
     return listDmlDevices();
+#elif !defined(_WIN32)
+    std::vector<VoiceGpuDevice> devices;
+    for(const auto& gpu:linuxGpus())devices.push_back(gpu.device);
+    return devices;
 #else
     return {};
 #endif
@@ -1386,7 +1542,7 @@ void VoiceEffects::run() {
                     { std::lock_guard<std::mutex> lock(mutex_); droppedNow = dropped_; cpuPctNow = cpuUsagePct_; gpuPctNow = gpuUsagePct_; }
                     const double audioMs = static_cast<double>(statSamples) * 1000.0 / 48000.0;
                     printf("[VOICE] Stats: model=%d gpu=%d blocks=%llu avg=%.2fms max=%.2fms rtf=%.3fx cpu=%.1f%% gpuUtil=%.1f%% dropped=%u\n",
-                           s.noise ? s.model : -1, activeGpuNow, statBlocks, statTotalMs / statBlocks, statMaxMs,
+                           s.noise ? s.model : -1, activeGpuNow, static_cast<unsigned long long>(statBlocks), statTotalMs / statBlocks, statMaxMs,
                            audioMs > 0.0 ? statTotalMs / audioMs : 0.0, cpuPctNow, gpuPctNow, droppedNow);
                     statBlocks = 0; statSamples = 0; statTotalMs = 0.0; statMaxMs = 0.0;
                     lastStats = t1;
@@ -1567,9 +1723,44 @@ void VoiceEffects::telemetryRun() {
         cpuUsagePct_ = cpuPct;
         gpuUsagePct_ = gpuPct;
         telemetryReady_ = true;
+        gpuTelemetryReady_ = activeGpuNow < 0 || pdhGpuCounter != nullptr;
     }
 
     if (pdhQuery) PdhCloseQuery(pdhQuery);
+#else
+    auto processSeconds=[]{
+        rusage usage{};
+        if(getrusage(RUSAGE_SELF,&usage)!=0)return 0.;
+        return usage.ru_utime.tv_sec+usage.ru_stime.tv_sec+(usage.ru_utime.tv_usec+usage.ru_stime.tv_usec)/1e6;
+    };
+    double previous=processSeconds();
+    auto previousGpu=gpuEngineTimes();
+    auto wall=std::chrono::steady_clock::now();
+    for(;;){
+        std::unique_lock<std::mutex> lock(mutex_);
+        telemetryWake_.wait_for(lock,std::chrono::milliseconds(750),[&]{return !running_;});
+        if(!running_)break;
+        lock.unlock();
+        const auto now=std::chrono::steady_clock::now();
+        const double current=processSeconds();
+        const double elapsed=std::chrono::duration<double>(now-wall).count();
+        auto currentGpu=gpuEngineTimes();
+        std::map<std::string,double> engineUsage;
+        for(const auto& [id,time]:currentGpu){
+            auto old=previousGpu.find(id);
+            if(old==previousGpu.end()||time<old->second)continue;
+            auto engine=id.substr(id.rfind('|')+1);
+            engineUsage[engine]+=double(time-old->second)/std::max(.001,elapsed)/1e9*100.;
+        }
+        double gpuPct=0;
+        for(const auto& [engine,usage]:engineUsage)gpuPct=std::max(gpuPct,usage);
+        lock.lock();
+        cpuUsagePct_=std::clamp((current-previous)/std::max(0.001,elapsed)/std::max(1u,cpuCores_)*100.,0.,100.);
+        gpuUsagePct_=activeGpu_<0?0.:std::clamp(gpuPct,0.,100.);
+        gpuTelemetryReady_=activeGpu_<0||!engineUsage.empty();
+        telemetryReady_=true;
+        previous=current;wall=now;previousGpu=std::move(currentGpu);
+    }
 #endif
 }
 std::string VoiceEffects::stateJson() const {
@@ -1600,6 +1791,7 @@ std::string VoiceEffects::stateJson() const {
     return "{\"settings\":"+quote(settings_.serialize())+",\"ready\":"+(ready_?"true":"false")+
         ",\"recoverable\":"+(recoverable_?"true":"false")+
         ",\"activeGpu\":"+std::to_string(activeGpu_)+",\"runningOn\":"+quote(runningOn)+
+        ",\"gpuTelemetryReady\":"+(gpuTelemetryReady_?"true":"false")+
         ",\"cpuName\":"+quote(cpuName_)+",\"gpuDevices\":"+gpus+std::string(latBuf)+
         ",\"error\":"+quote(error_)+",\"previewError\":"+quote(previewError_)+
         ",\"recording\":"+(recording_?"true":"false")+",\"rendering\":"+((rendering_||renderPending_)?"true":"false")+

@@ -71,8 +71,14 @@ int main(int argc,char** argv) {
     modelsToTest.push_back(VoiceSettings::ModelOpenAlTiny);
     modelsToTest.push_back(VoiceSettings::ModelFastEnhancerOpenAl);
     modelsToTest.push_back(VoiceSettings::ModelOpenAlTinyRefined);
-    if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx"))
+    if (!VoiceDsp::enumerateGpuDevices().empty() && std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx"))
         modelsToTest.push_back(VoiceSettings::ModelInworldGpu);
+    if (VoiceDsp::enumerateGpuDevices().empty()) {
+        VoiceSettings gpu = bypass; gpu.noise = true; gpu.model = VoiceSettings::ModelFastEnhancerV5Gpu;
+        bool rejected = false;
+        try { (void)dsp.render(x, gpu); } catch (const std::exception&) { rejected = true; }
+        assert(rejected);
+    }
     for (int model : modelsToTest) {
         VoiceSettings full = bypass; full.noise = true; full.model = model;
         auto wet = dsp.render(x, full); // warms session
@@ -242,7 +248,7 @@ int main(int argc,char** argv) {
                 assert(effects.stateJson().find("\"activeGpu\":-1") != std::string::npos);
             }
         }
-        if (std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx")) {
+        if (!VoiceDsp::enumerateGpuDevices().empty() && std::filesystem::exists(std::filesystem::path(dir) / L"inworld_realtime_fp16.onnx")) {
             VoiceSettings gpuCfg = bypass; gpuCfg.noise = true; gpuCfg.model = VoiceSettings::ModelInworldGpu; gpuCfg.gpuDevice = -1;
             effects.setSettings(gpuCfg);
             waitFor([&]{return effects.stateJson().find("\"runningOn\":\"gpu\"") != std::string::npos;});
@@ -256,6 +262,26 @@ int main(int argc,char** argv) {
             waitFor([&]{return effects.stateJson().find("\"activeGpu\":-1") != std::string::npos;});
             assert(effects.stateJson().find("\"runningOn\":\"cpu\"") != std::string::npos);
         }
+#ifndef _WIN32
+        if (VoiceDsp::enumerateGpuDevices().empty()) {
+            // A GPU runtime without a usable device must not report GPU
+            // acceleration or silence the microphone while recovery is needed.
+            auto config = feCpu;
+            config.model = VoiceSettings::ModelFastEnhancerV5Gpu;
+            effects.setSettings(config);
+            waitFor([&]{return effects.stateJson().find("\"recoverable\":true")!=std::string::npos;});
+            auto unavailable = effects.stateJson();
+            assert(unavailable.find("\"ready\":false") != std::string::npos);
+            assert(unavailable.find("\"activeGpu\":-1") != std::string::npos);
+            size_t before;
+            { std::lock_guard<std::mutex> lock(mutex); before = received; }
+            effects.push(x.data(),480);
+            waitFor([&]{std::lock_guard<std::mutex> lock(mutex);return received>before;});
+            effects.setSettings(feCpu);
+            waitFor([&]{return effects.stateJson().find("\"ready\":true")!=std::string::npos;});
+            assert(effects.stateJson().find("\"runningOn\":\"cpu\"") != std::string::npos);
+        }
+#endif
         effects.stop();
         assert(received>0);
     }

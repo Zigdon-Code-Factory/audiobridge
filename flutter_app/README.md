@@ -1,4 +1,9 @@
-# AudioBridge Android Receiver
+# AudioBridge Flutter Receiver
+
+The same Flutter client supports Android and Linux desktop. For Arch, Debian,
+Ubuntu, build instructions, audio routing, and tests, see [Linux client](linux/README.md).
+
+## Android receiver
 
 Discovers and connects to an AudioBridge Windows server on the local network, receiving Opus-encoded audio over UDP and playing it back with ultra-low latency via Oboe.
 

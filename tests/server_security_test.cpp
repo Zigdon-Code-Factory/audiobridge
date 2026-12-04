@@ -8,8 +8,7 @@
 
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    WSADATA wsa;
-    assert(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    TestEnvironment environment;
     Network server;
     std::atomic<int> requests{0}, connections{0}, micPackets{0};
     std::atomic<bool> approve{false};
@@ -115,6 +114,5 @@ int main() {
     }
     server.revokePeer(id);
     server.shutdown();
-    WSACleanup();
     puts("Server pairing, reconnect, and plaintext rejection tests passed");
 }

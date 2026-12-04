@@ -5,8 +5,7 @@
 
 int main(int argc, char **argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    WSADATA wsa;
-    assert(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    TestEnvironment environment;
     Network server;
     const std::string prefix = "multistream-test-" + std::to_string(Clock::now().time_since_epoch().count());
     std::atomic<bool> autoApprove{true};
@@ -211,7 +210,6 @@ int main(int argc, char **argv) {
         server.revokePeer(prefix + "-" + std::to_string(i));
     server.shutdown();
     phones.clear();
-    WSACleanup();
     puts("PASS eight independent encrypted streams, live pairing, PCM sizes, pause, mic ownership, "
          "disconnect, revoke and timeout");
 }

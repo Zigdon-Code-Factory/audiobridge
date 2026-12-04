@@ -4,6 +4,12 @@
 #include <cassert>
 #include <cstring>
 #include <thread>
+#include <filesystem>
+#ifndef _WIN32
+#include "linux_platform.h"
+#include <cstdlib>
+#include <unistd.h>
+#endif
 using Clock = std::chrono::steady_clock;
 
 template <class Predicate> void eventually(Predicate predicate) {
@@ -13,22 +19,88 @@ template <class Predicate> void eventually(Predicate predicate) {
     assert(predicate());
 }
 
+// Test state is isolated from the real Linux server's XDG pairing store.
+class TestEnvironment {
+public:
+    TestEnvironment() {
+#ifdef _WIN32
+        WSADATA wsa;
+        assert(WSAStartup(MAKEWORD(2,2), &wsa)==0);
+#else
+        std::string name="/tmp/audiobridge-server-test-XXXXXX";
+        assert(mkdtemp(name.data()));
+        directory_=name;
+        assert(setenv("XDG_DATA_HOME",directory_.c_str(),1)==0);
+#endif
+    }
+    ~TestEnvironment() {
+#ifdef _WIN32
+        WSACleanup();
+#else
+        std::filesystem::remove_all(directory_);
+#endif
+    }
+    std::filesystem::path peersFile() const {
+#ifdef _WIN32
+        char executable[MAX_PATH]{};
+        GetModuleFileNameA(nullptr,executable,MAX_PATH);
+        return std::filesystem::path(executable).parent_path() / "approved_peers.txt";
+#else
+        return std::filesystem::path(LinuxPlatform::dataDir()) / "approved_peers.txt";
+#endif
+    }
+private:
+    std::string directory_;
+};
+
+class PeerStoreBlock {
+public:
+    explicit PeerStoreBlock(std::filesystem::path file):file_(std::move(file)) {
+#ifdef _WIN32
+        blocked_=file_.string()+".tmp";
+#else
+        blocked_=file_;
+        backup_=file_.string()+".test-backup";
+        std::filesystem::rename(file_,backup_);
+#endif
+        assert(std::filesystem::create_directory(blocked_));
+    }
+    ~PeerStoreBlock(){if(!blocked_.empty())release();}
+    void release(){
+        assert(std::filesystem::remove(blocked_));
+#ifndef _WIN32
+        std::filesystem::rename(backup_,file_);
+#endif
+        blocked_.clear();
+    }
+private:
+    std::filesystem::path file_,blocked_,backup_;
+};
+
 struct Client {
-    SOCKET socket;
+    DtlsSocket socket;
     sockaddr_in peer{};
     DtlsSession dtls;
     explicit Client(uint16_t port, const char *host = "127.0.0.1") {
         socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        assert(socket != INVALID_SOCKET);
+        assert(socket != static_cast<DtlsSocket>(-1));
         peer.sin_family = AF_INET;
         assert(inet_pton(AF_INET, host, &peer.sin_addr) == 1);
         peer.sin_port = htons(port);
+#ifdef _WIN32
         DWORD timeout = 20;
+#else
+        timeval timeout{0,20000};
+#endif
         assert(setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, (char *)&timeout, sizeof(timeout)) == 0);
     }
     ~Client() {
         dtls.teardown();
+#ifdef _WIN32
         closesocket(socket);
+#else
+        close(socket);
+#endif
     }
     void raw(const uint8_t *bytes, size_t size) {
         assert(sendto(socket, (const char *)bytes, static_cast<int>(size), 0, (sockaddr *)&peer,

@@ -114,6 +114,7 @@ private:
     unsigned cpuCores_ = 1;
     double cpuUsagePct_ = 0.0, gpuUsagePct_ = 0.0;
     bool telemetryReady_ = false;
+    bool gpuTelemetryReady_ = false;
     std::vector<VoiceGpuDevice> gpuDevices_;
     std::chrono::steady_clock::time_point oldestPushAt_{};
     bool hasQueuedPush_ = false;

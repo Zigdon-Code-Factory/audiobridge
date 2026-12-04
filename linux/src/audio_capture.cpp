@@ -1,223 +1,118 @@
 #include "audio_capture.h"
-#include <pulse/simple.h>
-#include <pulse/error.h>
-#include <pulse/pulseaudio.h>
-#include <cstdio>
+#include "linux_platform.h"
+#include <algorithm>
+#include <array>
 #include <cstring>
 
-// Helper to convert wstring to string for PulseAudio
-static std::string wideToUtf8(const std::wstring& ws) {
-    if (ws.empty()) return "";
-    std::string s;
-    s.reserve(ws.size());
-    for (wchar_t wc : ws) {
-        if (wc < 0x80) s += (char)wc;
-        else {
-            // Simple ASCII fallback — PA device names are ASCII anyway
-            s += '?';
-        }
-    }
-    return s;
+std::vector<AudioDeviceInfo> AudioCapture::getDevices(bool loopback) {
+    auto devices=PulseConnection::devices(); std::vector<AudioDeviceInfo> result;
+    for(const auto& d : loopback?devices.sinks:devices.sources)
+        if (!d.virtualMic && (loopback ? !d.monitor.empty() : d.monitorOf.empty()))
+            result.push_back({LinuxPlatform::wide(d.id),LinuxPlatform::wide(d.name)});
+    return result;
 }
-
-static std::wstring utf8ToWide(const std::string& s) {
-    std::wstring ws;
-    ws.reserve(s.size());
-    for (char c : s) ws += (wchar_t)(unsigned char)c;
-    return ws;
+std::wstring AudioCapture::getDefaultDeviceName(bool loopback) {
+    auto ds=PulseConnection::devices();
+    for(const auto& d:loopback?ds.sinks:ds.sources)
+        if (d.id==(loopback?ds.defaultSink:ds.defaultSource) && !d.virtualMic && (loopback?!d.monitor.empty():d.monitorOf.empty()))
+            return LinuxPlatform::wide(d.name);
+    return L"";
 }
-
-AudioCapture::AudioCapture() {}
-
-AudioCapture::~AudioCapture() {
-    stop();
+bool AudioCapture::initialize(const std::wstring& id, bool loopback) {
     cleanup();
-}
-
-// Enumerate PulseAudio monitor sources (loopback capture)
-static void sourceInfoCallback(pa_context*, const pa_source_info* info, int eol, void* userdata) {
-    if (eol > 0 || !info) return;
-    auto* devices = static_cast<std::vector<AudioDeviceInfo>*>(userdata);
-
-    // Include monitor sources (loopback) and regular sources
-    AudioDeviceInfo dev;
-    dev.id = utf8ToWide(info->name);
-    dev.name = utf8ToWide(info->description);
-    devices->push_back(dev);
-}
-
-std::vector<AudioDeviceInfo> AudioCapture::getDevices() {
-    std::vector<AudioDeviceInfo> devices;
-
-    pa_mainloop* ml = pa_mainloop_new();
-    pa_context* ctx = pa_context_new(pa_mainloop_get_api(ml), "audiobridge-enum");
-
-    if (pa_context_connect(ctx, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-        pa_context_unref(ctx);
-        pa_mainloop_free(ml);
-        return devices;
-    }
-
-    // Wait for context to be ready
-    while (true) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-        auto state = pa_context_get_state(ctx);
-        if (state == PA_CONTEXT_READY) break;
-        if (!PA_CONTEXT_IS_GOOD(state)) {
-            pa_context_unref(ctx);
-            pa_mainloop_free(ml);
-            return devices;
+    loopback_=loopback; defaultRoute_=id.empty(); failed_=false; error_=0;
+    if (!pulse_.open()) { error_=PA_ERR_CONNECTIONREFUSED; return false; }
+    PulseDevices ds;
+    pulse_.lock(); bool ok=pulse_.devicesLocked(ds); pulse_.unlock();
+    if (!ok) { error_=PA_ERR_INTERNAL; pulse_.close(); return false; }
+    defaultId_=loopback?ds.defaultSink:ds.defaultSource;
+    auto target=id.empty()?defaultId_:LinuxPlatform::utf8(id);
+    source_.clear();
+    for(const auto& d:loopback?ds.sinks:ds.sources)
+        if(d.id==target && !d.virtualMic && (loopback?!d.monitor.empty():d.monitorOf.empty())) {
+            source_=loopback?d.monitor:d.id; break;
         }
-    }
-
-    pa_operation* op = pa_context_get_source_info_list(ctx, sourceInfoCallback, &devices);
-    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-    }
-    pa_operation_unref(op);
-
-    pa_context_disconnect(ctx);
-    pa_context_unref(ctx);
-    pa_mainloop_free(ml);
-
-    return devices;
-}
-
-bool AudioCapture::initialize(const std::wstring& deviceId) {
-    if (!deviceId.empty()) {
-        pulseDeviceName_ = wideToUtf8(deviceId);
-    } else {
-        // Default: use the default monitor source (system audio loopback)
-        // We'll find it in start()
-        pulseDeviceName_ = "";
-    }
-    sampleRate_ = 48000;
-    channels_ = 2;
+    if(source_.empty()) { error_=PA_ERR_NOENTITY; pulse_.close(); return false; }
     return true;
 }
-
-void AudioCapture::cleanup() {
-    stop();
+bool AudioCapture::start(FrameCallback cb) {
+    if (running_ || source_.empty() || !pulse_.open()) return false;
+    if (worker_.joinable()) worker_.join();
+    callback_=std::move(cb); failed_=false; error_=0; running_=true;
+    pulse_.lock();
+    pa_sample_spec spec{PA_SAMPLE_FLOAT32LE,48000,2};
+    stream_=pa_stream_new(pulse_.context(),"PC audio capture",&spec,nullptr);
+    bool ok=false;
+    if(stream_) {
+        pa_stream_set_state_callback(stream_,[](pa_stream* s,void* d) {
+            if(!PA_STREAM_IS_GOOD(pa_stream_get_state(s))) static_cast<AudioCapture*>(d)->fail();
+        },this);
+        pa_stream_set_read_callback(stream_,[](pa_stream* s,size_t,void* d){static_cast<AudioCapture*>(d)->read(s);},this);
+        const pa_buffer_attr attr{48000*8/20,UINT32_MAX,UINT32_MAX,UINT32_MAX,quantum_.load()*8};
+        auto flags=static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY|PA_STREAM_DONT_MOVE);
+        ok=pa_stream_connect_record(stream_,source_.c_str(),&attr,flags)>=0 && pulse_.streamReadyLocked(stream_);
+    }
+    if (!ok) { error_=pa_context_errno(pulse_.context()); running_=false; pulseCloseStream(stream_); }
+    else if(defaultRoute_) {
+        pa_context_set_subscribe_callback(pulse_.context(),[](pa_context* c,pa_subscription_event_type_t event,uint32_t,void* data){
+            if((event&PA_SUBSCRIPTION_EVENT_FACILITY_MASK)!=PA_SUBSCRIPTION_EVENT_SERVER) return;
+            auto* op=pa_context_get_server_info(c,[](pa_context*,const pa_server_info* info,void* data){
+                auto* self=static_cast<AudioCapture*>(data);
+                if(!info || !self->running_) return;
+                const char* id=self->loopback_?info->default_sink_name:info->default_source_name;
+                if(id && self->defaultId_!=id && self->invalidated_) self->invalidated_();
+            },data);
+            if(op) pa_operation_unref(op);
+        },this);
+        if(auto* op=pa_context_subscribe(pulse_.context(),PA_SUBSCRIPTION_MASK_SERVER,nullptr,nullptr)) pa_operation_unref(op);
+    }
+    pulse_.unlock();
+    if(ok) worker_=std::thread(&AudioCapture::dispatch,this);
+    return ok && running_;
 }
-
-bool AudioCapture::start(FrameCallback callback) {
-    if (running_) return false;
-    callback_ = callback;
-    running_ = true;
-    thread_ = std::thread(&AudioCapture::captureThread, this);
-    return true;
+void AudioCapture::read(pa_stream* stream) {
+    const void* data; size_t bytes;
+    while(running_ && pa_stream_readable_size(stream)>0 && pa_stream_readable_size(stream)!=size_t(-1)) {
+        if(pa_stream_peek(stream,&data,&bytes)<0) { fail(); return; }
+        if(!bytes) break;
+        const size_t count=bytes/sizeof(float);
+        const auto* f=static_cast<const float*>(data);
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            // 100 ms stereo queue. Drop whole frames on overload.
+            constexpr size_t cap=9600;
+            auto skip=count>cap?count-cap:0;
+            const auto keep=count-skip;
+            while(pending_.size()+keep>cap && pending_.size()>=2) {pending_.pop_front();pending_.pop_front();}
+            for(size_t i=skip;i<count;++i) pending_.push_back(f?f[i]:0.f);
+        }
+        cv_.notify_one();
+        if(pa_stream_drop(stream)<0) {fail();return;}
+    }
 }
-
+void AudioCapture::dispatch() {
+    std::array<float,1920> frame;
+    for(;;) {
+        uint32_t count=0;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock,[&]{return !running_||pending_.size()>=2*quantum_.load();});
+            if(!running_) break;
+            count=quantum_;
+            if(pending_.size()<2*count) continue;
+            for(size_t i=0;i<2*count;++i){frame[i]=pending_.front();pending_.pop_front();}
+        }
+        if(callback_) callback_(frame.data(),count);
+    }
+}
+void AudioCapture::fail() {
+    if(running_.exchange(false)) {
+        failed_=true; error_=PA_ERR_IO; cv_.notify_all(); if(invalidated_) invalidated_();
+    }
+}
 void AudioCapture::stop() {
-    running_ = false;
-    if (thread_.joinable()) thread_.join();
+    running_=false; cv_.notify_all(); if(worker_.joinable()) worker_.join();
+    if(stream_) {pulse_.lock(); pulseCloseStream(stream_); pulse_.unlock();}
+    std::lock_guard<std::mutex> guard(mutex_); pending_.clear();
 }
-
-// Find the monitor source for the default sink
-static std::string getDefaultMonitorSource() {
-    std::string monitorName;
-
-    pa_mainloop* ml = pa_mainloop_new();
-    pa_context* ctx = pa_context_new(pa_mainloop_get_api(ml), "audiobridge-monitor");
-
-    if (pa_context_connect(ctx, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-        pa_context_unref(ctx);
-        pa_mainloop_free(ml);
-        return "";
-    }
-
-    while (true) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-        auto state = pa_context_get_state(ctx);
-        if (state == PA_CONTEXT_READY) break;
-        if (!PA_CONTEXT_IS_GOOD(state)) {
-            pa_context_unref(ctx);
-            pa_mainloop_free(ml);
-            return "";
-        }
-    }
-
-    // Get default sink info to find its monitor source
-    struct SinkData { std::string monitor; };
-    SinkData sinkData;
-
-    pa_operation* op = pa_context_get_server_info(ctx,
-        [](pa_context* c, const pa_server_info* info, void* userdata) {
-            if (!info) return;
-            auto* sd = static_cast<SinkData*>(userdata);
-            // The monitor source is typically "<sink_name>.monitor"
-            if (info->default_sink_name) {
-                sd->monitor = std::string(info->default_sink_name) + ".monitor";
-            }
-        }, &sinkData);
-
-    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
-        pa_mainloop_iterate(ml, 1, nullptr);
-    }
-    pa_operation_unref(op);
-
-    pa_context_disconnect(ctx);
-    pa_context_unref(ctx);
-    pa_mainloop_free(ml);
-
-    return sinkData.monitor;
-}
-
-void AudioCapture::captureThread() {
-    std::string deviceName = pulseDeviceName_;
-    if (deviceName.empty()) {
-        deviceName = getDefaultMonitorSource();
-        if (deviceName.empty()) {
-            printf("Could not find default monitor source\n");
-            running_ = false;
-            return;
-        }
-    }
-
-    printf("Capturing from: %s\n", deviceName.c_str());
-
-    pa_sample_spec ss;
-    ss.format = PA_SAMPLE_FLOAT32LE;
-    ss.rate = 48000;
-    ss.channels = 2;
-
-    pa_buffer_attr bufattr;
-    memset(&bufattr, 0, sizeof(bufattr));
-    bufattr.maxlength = (uint32_t)-1;
-    bufattr.fragsize = 480 * 2 * sizeof(float); // 10ms at 48kHz stereo
-
-    int error = 0;
-    pa_simple* s = pa_simple_new(
-        nullptr,                // default server
-        "AudioBridge",          // app name
-        PA_STREAM_RECORD,       // direction
-        deviceName.c_str(),     // device
-        "Audio Capture",        // stream name
-        &ss,                    // sample spec
-        nullptr,                // channel map
-        &bufattr,               // buffer attributes
-        &error
-    );
-
-    if (!s) {
-        printf("pa_simple_new() failed: %s\n", pa_strerror(error));
-        running_ = false;
-        return;
-    }
-
-    const int frameSize = 480; // 10ms at 48kHz
-    float buf[frameSize * 2]; // stereo
-
-    while (running_) {
-        if (pa_simple_read(s, buf, sizeof(buf), &error) < 0) {
-            printf("pa_simple_read() failed: %s\n", pa_strerror(error));
-            break;
-        }
-
-        if (callback_) {
-            callback_(buf, frameSize);
-        }
-    }
-
-    pa_simple_free(s);
-}
+void AudioCapture::cleanup() { stop(); pulse_.close(); source_.clear(); }

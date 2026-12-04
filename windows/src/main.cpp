@@ -22,6 +22,7 @@
 #include "opus_decoder.h"
 #include "network.h"
 #include "gui.h"
+#include "app_version.h"
 
 #include <shellapi.h>
 #pragma comment(lib, "dbghelp.lib")
@@ -229,7 +230,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
 
-    gui.addLogMessage("AudioBridge Server v0.2.9 starting...");
+    gui.addLogMessage("AudioBridge Server v" AUDIOBRIDGE_VERSION " starting...");
 
     // Load saved settings
     AppSettings settings = loadSettings();
