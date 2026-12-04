@@ -470,16 +470,13 @@ private:
     int serverPort_ = 0;
 };
 
-// --- Connection (shared protocol in common/client_connection.cpp) ---
-
-static AudioPlayer g_player;
-static AudioRecorder g_recorder;
+// --- Runtime (deterministic teardown: stop recorder -> disconnect network -> stop player) ---
 
 // Forward reference for JNI callback
 static JavaVM* g_jvm = nullptr;
 static jobject g_mainActivity = nullptr;
 
-static void notifyDart(const char* method, const char* data) {
+static void notifyDart(uint64_t generation, const char* method, const char* data) {
     if (!g_jvm || !g_mainActivity) return;
     JNIEnv* env = nullptr;
     bool attached = false;
@@ -490,14 +487,14 @@ static void notifyDart(const char* method, const char* data) {
     if (env) {
         jclass cls = env->GetObjectClass(g_mainActivity);
         jmethodID mid = env->GetMethodID(cls, "onNativeEvent",
-            "(Ljava/lang/String;Ljava/lang/String;)V");
+            "(JLjava/lang/String;Ljava/lang/String;)V");
         if (!mid) {
             env->ExceptionClear();
             LOGE("notifyDart: MainActivity.onNativeEvent not found");
         } else {
             jstring jMethod = env->NewStringUTF(method);
             jstring jData = env->NewStringUTF(data);
-            env->CallVoidMethod(g_mainActivity, mid, jMethod, jData);
+            env->CallVoidMethod(g_mainActivity, mid, static_cast<jlong>(generation), jMethod, jData);
             env->DeleteLocalRef(jMethod);
             env->DeleteLocalRef(jData);
         }
@@ -508,11 +505,16 @@ static void notifyDart(const char* method, const char* data) {
 
 class AndroidConnectionHost final : public abclient::ClientConnection::Host {
 public:
-    void onEvent(const char* method, const char* data) override { notifyDart(method, data); }
-    void onAudioPacket(const uint8_t* packet, int length) override { g_player.feedPacket(packet, length); }
+    AndroidConnectionHost(AudioPlayer& player, AudioRecorder& recorder)
+        : player_(player), recorder_(recorder) {}
+    void onEvent(const char* method, const char* data) override { notifyDart(0, method, data); }
+    void onSessionEvent(uint64_t generation, const char* method, const char* data) override {
+        notifyDart(generation, method, data);
+    }
+    void onAudioPacket(const uint8_t* packet, int length) override { player_.feedPacket(packet, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
-        if (settings.frameMsValid) g_recorder.setFrameSizeMs(settings.frameMs);
-        g_player.applyStreamSettings(settings);
+        if (settings.frameMsValid) recorder_.setFrameSizeMs(settings.frameMs);
+        player_.applyStreamSettings(settings);
     }
     void onWorkerThreadStart(Worker worker) override {
         if (worker != Worker::Receive) return;
@@ -525,10 +527,29 @@ public:
             setpriority(PRIO_PROCESS, 0, -16); // ANDROID_PRIORITY_AUDIO
         }
     }
+private:
+    AudioPlayer& player_;
+    AudioRecorder& recorder_;
 };
 
-static AndroidConnectionHost g_connectionHost;
-static abclient::ClientConnection g_connection(g_connectionHost);
+struct AndroidRuntime {
+    AudioPlayer player;
+    AudioRecorder recorder;
+    AndroidConnectionHost host;
+    abclient::ClientConnection connection;
+
+    AndroidRuntime() : host(player, recorder), connection(host) {}
+    ~AndroidRuntime() {
+        recorder.stopRequested(0);
+        connection.disconnect();
+        player.stop();
+    }
+};
+
+static AndroidRuntime g_runtime;
+static AudioPlayer& g_player = g_runtime.player;
+static AudioRecorder& g_recorder = g_runtime.recorder;
+static abclient::ClientConnection& g_connection = g_runtime.connection;
 
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*) {
     g_connection.enqueueMic(data, len);
@@ -671,10 +692,22 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeGetInputPeakLevel(
 
 // --- ConnectionManager JNI ---
 
+JNIEXPORT jlong JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeBeginNetworkOp(
+        JNIEnv*, jobject) {
+    return static_cast<jlong>(g_connection.beginLifecycleOp());
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeCurrentNetworkOp(
+        JNIEnv*, jobject) {
+    return static_cast<jlong>(g_connection.currentLifecycleOp());
+}
+
 JNIEXPORT jstring JNICALL
-Java_com_audiobridge_audiobridge_MainActivity_nativeConnect(
+Java_com_audiobridge_audiobridge_MainActivity_nativeConnectGen(
         JNIEnv* env, jobject thiz, jstring serverIp, jint serverPort,
-        jstring deviceName, jstring deviceId, jstring pskHex) {
+        jstring deviceName, jstring deviceId, jstring pskHex, jlong generation) {
     if (g_mainActivity) env->DeleteGlobalRef(g_mainActivity);
     g_mainActivity = env->NewGlobalRef(thiz);
 
@@ -683,7 +716,8 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeConnect(
     const char* id = env->GetStringUTFChars(deviceId, nullptr);
     const char* psk = env->GetStringUTFChars(pskHex, nullptr);
 
-    std::string result = g_connection.connect(ip, serverPort, name, id, psk);
+    std::string result = g_connection.connectWithGeneration(
+        ip, serverPort, name, id, psk, static_cast<uint64_t>(generation));
 
     env->ReleaseStringUTFChars(serverIp, ip);
     env->ReleaseStringUTFChars(deviceName, name);
@@ -693,10 +727,25 @@ Java_com_audiobridge_audiobridge_MainActivity_nativeConnect(
     return env->NewStringUTF(result.c_str());
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeConnect(
+        JNIEnv* env, jobject thiz, jstring serverIp, jint serverPort,
+        jstring deviceName, jstring deviceId, jstring pskHex) {
+    return Java_com_audiobridge_audiobridge_MainActivity_nativeConnectGen(
+        env, thiz, serverIp, serverPort, deviceName, deviceId, pskHex,
+        static_cast<jlong>(g_connection.beginLifecycleOp()));
+}
+
 JNIEXPORT void JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeDisconnect(
-        JNIEnv* env, jobject thiz) {
+        JNIEnv*, jobject) {
     g_connection.disconnect();
+}
+
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeDisconnectGen(
+        JNIEnv*, jobject, jlong generation) {
+    g_connection.disconnectWithGeneration(static_cast<uint64_t>(generation));
 }
 
 JNIEXPORT void JNICALL

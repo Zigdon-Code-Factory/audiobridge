@@ -13,6 +13,7 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
 
   private enum SessionError: Error {
     case noHandsetMic
+    case noBluetoothMic
   }
 
   private let channel: FlutterMethodChannel
@@ -41,11 +42,12 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
     let plugin = AudioBridgePlugin(channel: channel)
     shared = plugin
     registrar.addMethodCallDelegate(plugin, channel: channel)
-    ab_set_event_handler { method, data in
+    ab_set_event_handler { generation, method, data in
       guard let method = method else { return }
       let name = String(cString: method)
       let payload = data.map { String(cString: $0) } ?? ""
       DispatchQueue.main.async {
+        guard generation == 0 || generation == ab_current_network_op() else { return }
         AudioBridgePlugin.shared?.channel.invokeMethod(name, arguments: payload)
       }
     }
@@ -252,6 +254,8 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
             result(true)
           } else if let error = failure as? SessionError, error == .noHandsetMic {
             result(FlutterError(code: "NO_HANDSET_MIC", message: "iOS could not find the built-in microphone.", details: nil))
+          } else if let error = failure as? SessionError, error == .noBluetoothMic {
+            result(FlutterError(code: "NO_BLUETOOTH_MIC", message: "iOS could not find a Bluetooth microphone.", details: nil))
           } else if source == "phone" {
             result(FlutterError(code: "HANDSET_MIC_FAILED", message: "iOS could not open the built-in microphone.", details: nil))
           } else {
@@ -362,6 +366,11 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
         throw SessionError.noHandsetMic
       }
       try session.setPreferredInput(builtIn)
+    } else if micSource == "bluetooth" {
+      guard let headset = inputs.first(where: { $0.portType == .bluetoothHFP }) else {
+        throw SessionError.noBluetoothMic
+      }
+      try session.setPreferredInput(headset)
     } else {
       // nil restores the system default (e.g. a wired headset mic) when no Bluetooth mic is used.
       let headset = useBluetoothMic ? inputs.first(where: { $0.portType == .bluetoothHFP }) : nil
@@ -394,6 +403,12 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
     else { return }
     // iOS stops the I/O unit during a phone call, Siri, an alarm, etc.
     if type == .began {
+      // Ignore stale interruption-began notices delivered when resuming from app suspension.
+      if #available(iOS 14.5, *),
+        let wasSuspended = notification.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool,
+        wasSuspended {
+        return
+      }
       audioQueue.async {
         self.recoveryGeneration += 1
         ab_audio_halt()
@@ -446,8 +461,9 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
         }
         NSLog("[AudioBridge] Audio recovery attempt \(attempt + 1) failed")
         if attempt < 10 {
-          // Keep PC audio playing while the microphone route recovers; native micMuted_ stays intact.
-          if self.captureWanted { _ = ab_audio_apply(self.playbackWanted, false) }
+          // Keep PC audio playing while the microphone route recovers; keep mic_requested
+          // and mic_muted intact so Dart still displays waiting/cancellable mic state.
+          if self.captureWanted { _ = ab_audio_suspend_capture(self.playbackWanted) }
           self.recoverAudio(after: 1.0, attempt: attempt + 1, generation: generation)
         } else if self.captureWanted {
           self.captureWanted = false

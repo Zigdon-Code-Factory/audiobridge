@@ -241,6 +241,26 @@ static void testMicEncoder() {
     assert(opus_decode(decoder, last.data() + HEADER_SIZE, int(last.size() - HEADER_SIZE), decoded, 960, 0) == 960);
     opus_decoder_destroy(decoder);
 
+    // Reordered inserts must still obey the sample-depth overflow ceiling.
+    {
+        JitterBuffer jb;
+        jb.setTargetMs(10); // target=480, hard cap=max(1200, 480*5)=2400 frames
+        AudioFrame lo{}, hi{};
+        lo.sequence = 1;
+        lo.frameCount = 480;
+        hi.sequence = 100;
+        hi.frameCount = 480;
+        jb.push(lo);
+        jb.push(hi);
+        for (uint32_t seq = 2; seq <= 20; ++seq) {
+            AudioFrame f{};
+            f.sequence = seq;
+            f.frameCount = 480;
+            jb.push(f);
+        }
+        assert(jb.queuedSampleFrames() > 0 && jb.queuedSampleFrames() <= 2400);
+    }
+
     // Reopening restarts sequence numbers.
     assert(mic.open());
     mic.setFrameSizeMs(10);

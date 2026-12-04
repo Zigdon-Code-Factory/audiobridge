@@ -151,8 +151,13 @@ int main(int argc, char* argv[]) {
     if (!encoder.initialize()) { fprintf(stderr, "Failed to init encoder\n"); return 1; }
     if (!decoder.initialize()) { fprintf(stderr, "Failed to init decoder\n"); return 1; }
     if (!capture.initialize()) { fprintf(stderr, "Failed to init capture\n"); return 1; }
-    if (!render.initialize()) { fprintf(stderr, "Failed to init render\n"); return 1; }
-    render.start();
+    if (!render.initialize()) {
+        fprintf(stderr, "Warning: failed to initialize audio render (phone mic return unavailable)\n");
+        gui.addLogMessage("Warning: no output device available for phone mic return");
+    } else if (!render.start()) {
+        fprintf(stderr, "Warning: failed to start audio render (phone mic return unavailable)\n");
+        gui.addLogMessage("Warning: failed to start output device (phone mic return unavailable)");
+    }
 
     std::atomic<uint64_t> packetsSent{0};
     std::atomic<uint64_t> bytesSent{0};

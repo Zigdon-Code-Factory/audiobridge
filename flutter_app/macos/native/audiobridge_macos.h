@@ -10,8 +10,9 @@ extern "C" {
 #endif
 
 // Events for Dart ("onPairPending", "onDisconnected", "onMediaInfo", ...). Called on
-// engine threads; the handler must copy both strings before returning.
-typedef void (*ab_event_handler)(const char* method, const char* data);
+// engine threads; the handler must copy both strings before returning. `generation`
+// identifies the connection lifecycle op so the main thread can drop stale events.
+typedef void (*ab_event_handler)(uint64_t generation, const char* method, const char* data);
 void ab_set_event_handler(ab_event_handler handler);
 
 // --- Audio I/O (CoreAudio DefaultOutput for playback, HALOutput for microphone) ---
@@ -46,6 +47,7 @@ ab_audio_state ab_get_audio_state(void);
 
 // --- Connection (pairing, DTLS, control) ---
 uint64_t ab_begin_network_op(void);
+uint64_t ab_current_network_op(void);
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex);
 char* ab_connect_gen(const char* server_ip, int32_t server_port, const char* device_name,

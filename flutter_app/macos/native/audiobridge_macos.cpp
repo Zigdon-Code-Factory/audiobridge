@@ -44,8 +44,8 @@ static void macLog(abclient::LogLevel level, const char* message) {
 
 static std::atomic<ab_event_handler> g_eventHandler{nullptr};
 
-static void notifyDart(const char* method, const char* data) {
-    if (ab_event_handler handler = g_eventHandler.load()) handler(method, data);
+static void notifyDart(uint64_t generation, const char* method, const char* data) {
+    if (ab_event_handler handler = g_eventHandler.load()) handler(generation, method, data);
 }
 
 // Enqueue into the authenticated connection; never perform socket I/O on an audio thread.
@@ -598,7 +598,10 @@ private:
 class MacConnectionHost final : public abclient::ClientConnection::Host {
 public:
     explicit MacConnectionHost(MacAudioEngine& engine) : engine_(engine) {}
-    void onEvent(const char* method, const char* data) override { notifyDart(method, data); }
+    void onEvent(const char* method, const char* data) override { notifyDart(0, method, data); }
+    void onSessionEvent(uint64_t generation, const char* method, const char* data) override {
+        notifyDart(generation, method, data);
+    }
     void onAudioPacket(const uint8_t* packet, int length) override { engine_.feedPacket(packet, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
         engine_.applyStreamSettings(settings);
@@ -664,6 +667,7 @@ void ab_mic_set_muted(bool muted) { g_runtime.engine.setMicMuted(muted); }
 ab_audio_state ab_get_audio_state(void) { return g_runtime.engine.state(); }
 
 uint64_t ab_begin_network_op(void) { return g_runtime.connection.beginLifecycleOp(); }
+uint64_t ab_current_network_op(void) { return g_runtime.connection.currentLifecycleOp(); }
 
 char* ab_connect(const char* server_ip, int32_t server_port, const char* device_name,
                  const char* device_id, const char* psk_hex) {

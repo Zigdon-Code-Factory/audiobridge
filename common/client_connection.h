@@ -29,6 +29,11 @@ public:
         // onDisconnected, onSessionInfo, onDesktopState, onDesktopResult, onMediaInfo,
         // onFrameSizeUpdate, onSettingsUpdate, onStreamConfig.
         virtual void onEvent(const char* method, const char* data) = 0;
+        // Generation-tagged variant so UI bridges can drop events queued on the main
+        // thread after a newer connect/disconnect has already advanced the generation.
+        virtual void onSessionEvent(uint64_t /*generation*/, const char* method, const char* data) {
+            onEvent(method, data);
+        }
         // A decrypted PACKET_AUDIO / PACKET_AUDIO_PCM packet, header included.
         virtual void onAudioPacket(const uint8_t* packet, int length) = 0;
         // PACKET_SETTINGS, before the matching onEvent calls.
@@ -55,6 +60,9 @@ public:
     // worker scheduling order.
     uint64_t beginLifecycleOp() {
         return lifecycleGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    }
+    uint64_t currentLifecycleOp() const {
+        return lifecycleGeneration_.load(std::memory_order_acquire);
     }
 
     // Blocking, with bounded deadlines (5 s to answer, 35 s for pairing approval,
@@ -87,13 +95,15 @@ private:
         size_t length = 0;
     };
 
-    void writeHeader(uint8_t* buffer, uint8_t type, uint16_t payloadLength);
+    bool sendFramedPacket(uint8_t type, const uint8_t* payload, uint16_t payloadLength,
+                          const uint8_t* echoTimestamp = nullptr);
     void sendPacket(const uint8_t* data, size_t length);
+    void emitSessionEvent(uint64_t generation, const char* method, const char* data);
     void closeSocket();
     void disconnectLocked();
     void micSendLoop();
-    void recvLoop();
-    void processPacket(const uint8_t* data, int length);
+    void recvLoop(uint64_t generation);
+    void processPacket(uint64_t generation, const uint8_t* data, int length);
 
     Host& host_;
     const Options options_;

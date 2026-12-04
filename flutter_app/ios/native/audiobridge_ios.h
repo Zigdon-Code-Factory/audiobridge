@@ -11,8 +11,9 @@ extern "C" {
 #endif
 
 // Events for Dart ("onPairPending", "onDisconnected", "onMediaInfo", ...). Called on
-// engine threads; the handler must copy both strings before returning.
-typedef void (*ab_event_handler)(const char* method, const char* data);
+// engine threads; the handler must copy both strings before returning. `generation`
+// identifies the connection lifecycle op so the main thread can drop stale events.
+typedef void (*ab_event_handler)(uint64_t generation, const char* method, const char* data);
 void ab_set_event_handler(ab_event_handler handler);
 
 // --- Audio I/O ---
@@ -21,6 +22,8 @@ void ab_set_event_handler(ab_event_handler handler);
 void ab_audio_halt(void);
 // Rebuilds the RemoteIO unit for the requested streams. Returns false if it could not start.
 bool ab_audio_apply(bool playback, bool capture);
+// Temporarily suspends capture while keeping mic_requested and mic_muted intact (e.g. during route recovery).
+bool ab_audio_suspend_capture(bool playback);
 
 typedef struct {
     bool playing;        // playback requested and the I/O unit is running
@@ -43,6 +46,7 @@ void ab_mic_set_muted(bool muted);
 // Reserve a monotonic generation token synchronously on the main thread before
 // dispatching ab_connect_gen() / ab_disconnect_gen() to a worker queue.
 uint64_t ab_begin_network_op(void);
+uint64_t ab_current_network_op(void);
 // Blocks until accepted, rejected, cancelled or timed out. Returns a heap string that
 // must be released with ab_free_string(): "accepted", "accepted|<psk>", "rejected|<reason>",
 // "timeout", "dtls_failed" or "error|<reason>".

@@ -271,10 +271,14 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
           break;
 
         case 'onPairPending':
-          // Pair pending notification from native connect thread. A cancelled
-          // Linux attempt must not reopen the pairing screen.
-          if (_linux && _state != ConnectionState_.connecting &&
-              _state != ConnectionState_.pairPending) {
+          // Pair pending notification from native connect thread. A cancelled or
+          // already-established attempt must not hijack the UI state on any platform.
+          if (_state == ConnectionState_.disconnecting ||
+              _state == ConnectionState_.disconnectFailed ||
+              _state == ConnectionState_.connected ||
+              ((_linux || _connectionEpoch > 0) &&
+                  _state != ConnectionState_.connecting &&
+                  _state != ConnectionState_.pairPending)) {
             break;
           }
           if (mounted) {
@@ -1268,7 +1272,11 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
               ? 'Could not confirm microphone $operation. State is unknown. Stop microphone to confirm it is off, or disconnect.'
               : actual == requestedState
               ? '$_micStatus Current state verified after a request error.'
-              : error is PlatformException && (error.code == 'NO_HANDSET_MIC' || error.code == 'HANDSET_MIC_FAILED' || (_linux && error.message != null))
+              : error is PlatformException &&
+                      (error.code == 'NO_HANDSET_MIC' ||
+                          error.code == 'HANDSET_MIC_FAILED' ||
+                          error.code == 'NO_BLUETOOTH_MIC' ||
+                          (_linux && error.message != null))
               ? 'Could not start $_localMic. ${error.message} Choose another source or retry.'
               : 'Could not $operation $_localMic. Current microphone: ${_isRecording ? 'On' : 'Off'}. ${_isRecording ? 'Retry stopping, or disconnect.' : 'You can retry starting it.'}';
         });

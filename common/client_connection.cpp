@@ -143,7 +143,7 @@ std::string ClientConnection::connectWithGeneration(const char* serverIp, int se
                     if (!exchange.derive(pub, name, id, false, newKey, code)) return fail("error|Invalid pairing key");
                     serverPublic = pub;
                     key = newKey;
-                    host_.onEvent("onPairPending", code.c_str());
+                    emitSessionEvent(generation, "onPairPending", code.c_str());
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(35);
                 }
                 sendText("AB_KEY2|" + exchange.publicKey());
@@ -192,18 +192,22 @@ std::string ClientConnection::connectWithGeneration(const char* serverIp, int se
         if (isDtlsRecord(packet, n)) dtlsSession_->pushReceivedData(packet, static_cast<size_t>(n));
     }
     if (!ready || !isCurrent()) return fail("dtls_failed");
-    dtlsActive_ = true;
-    streamStart_ = std::chrono::steady_clock::now();
-    lastServerPacket_ = streamStart_;
+    const auto now = std::chrono::steady_clock::now();
     {
-        std::lock_guard<std::mutex> lock(pingMutex_);
-        pingPending_ = false;
+        std::lock_guard<std::mutex> lock(dtlsMutex_);
+        streamStart_ = now;
+        sequence_.store(0, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> pingLock(pingMutex_);
+            pingPending_ = false;
+        }
+        rttMs_.store(0.0);
+        dtlsActive_ = true;
     }
-    rttMs_.store(0.0);
-    sequence_ = 0;
+    lastServerPacket_ = now;
     connected_ = true;
     micThread_ = std::thread(&ClientConnection::micSendLoop, this);
-    recvThread_ = std::thread(&ClientConnection::recvLoop, this);
+    recvThread_ = std::thread(&ClientConnection::recvLoop, this, generation);
     return newKey.empty() ? "accepted" : "accepted|" + newKey;
 }
 
@@ -244,10 +248,8 @@ void ClientConnection::disconnectLocked() {
 
     AB_LOGI("[CONN] Disconnecting (wasConnected=%d)...", wasConnected ? 1 : 0);
     if (wasConnected && socket_ != kNoSocket) {
-        uint8_t packet[HEADER_SIZE + 1];
-        writeHeader(packet, PACKET_CONTROL, 1);
-        packet[HEADER_SIZE] = CTRL_DISCONNECT;
-        sendPacket(packet, sizeof(packet));
+        const uint8_t payload = CTRL_DISCONNECT;
+        sendFramedPacket(PACKET_CONTROL, &payload, 1);
     }
 
     micCv_.notify_all();
@@ -277,49 +279,61 @@ void ClientConnection::disconnectLocked() {
 
 void ClientConnection::sendControl(uint8_t command) {
     if (!connected_) return;
-    uint8_t packet[HEADER_SIZE + 1];
-    writeHeader(packet, PACKET_CONTROL, 1);
-    packet[HEADER_SIZE] = command;
-    sendPacket(packet, sizeof(packet));
+    sendFramedPacket(PACKET_CONTROL, &command, 1);
 }
 
 bool ClientConnection::sendDesktopControl(uint32_t request, uint32_t revision, uint32_t command, int32_t value) {
     if (!connected_) return false;
-    uint8_t packet[HEADER_SIZE + RemoteControl::requestSize]{};
-    writeHeader(packet, RemoteControl::requestType, static_cast<uint16_t>(RemoteControl::requestSize));
-    RemoteControl::encode({request, revision, command, value}, packet + HEADER_SIZE);
-    sendPacket(packet, sizeof(packet));
-    return true;
+    uint8_t payload[RemoteControl::requestSize]{};
+    RemoteControl::encode({request, revision, command, value}, payload);
+    return sendFramedPacket(RemoteControl::requestType, payload, static_cast<uint16_t>(RemoteControl::requestSize));
 }
 
 void ClientConnection::sendKeepalive() {
     if (!connected_) return;
-    uint8_t packet[HEADER_SIZE];
-    writeHeader(packet, PACKET_KEEPALIVE, 0);
-    sendPacket(packet, sizeof(packet));
+    sendFramedPacket(PACKET_KEEPALIVE, nullptr, 0);
 }
 
 void ClientConnection::sendPing() {
     if (!connected_) return;
+    std::lock_guard<std::mutex> lock(dtlsMutex_);
+    if (!dtlsActive_ || !dtlsSession_) return;
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t timestamp = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(now - streamStart_).count());
     uint8_t packet[HEADER_SIZE];
-    writeHeader(packet, PACKET_PING, 0);
+    abclient::writeHeader(packet, PACKET_PING, sequence_.fetch_add(1, std::memory_order_relaxed), timestamp, 0);
     {
-        std::lock_guard<std::mutex> lock(pingMutex_);
-        lastPingSent_ = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> pingLock(pingMutex_);
+        lastPingSent_ = now;
         pingPending_ = true;
     }
-    sendPacket(packet, sizeof(packet));
+    dtlsSession_->send(packet, sizeof(packet));
 }
 
-void ClientConnection::writeHeader(uint8_t* buffer, uint8_t type, uint16_t payloadLength) {
-    const uint64_t timestamp = std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::steady_clock::now() - streamStart_).count();
-    abclient::writeHeader(buffer, type, sequence_++, timestamp, payloadLength);
+bool ClientConnection::sendFramedPacket(uint8_t type, const uint8_t* payload, uint16_t payloadLength,
+                                        const uint8_t* echoTimestamp) {
+    if (payloadLength > 1400) return false;
+    std::lock_guard<std::mutex> lock(dtlsMutex_);
+    if (!dtlsActive_ || !dtlsSession_) return false;
+    uint8_t packet[HEADER_SIZE + 1400];
+    const uint64_t timestamp = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - streamStart_).count());
+    abclient::writeHeader(packet, type, sequence_.fetch_add(1, std::memory_order_relaxed), timestamp, payloadLength);
+    if (echoTimestamp) std::memcpy(packet + 6, echoTimestamp, 8);
+    if (payload && payloadLength > 0) std::memcpy(packet + HEADER_SIZE, payload, payloadLength);
+    return dtlsSession_->send(packet, static_cast<size_t>(HEADER_SIZE) + payloadLength) >= 0;
 }
 
 void ClientConnection::sendPacket(const uint8_t* data, size_t length) {
     std::lock_guard<std::mutex> lock(dtlsMutex_);
     if (dtlsActive_ && dtlsSession_) dtlsSession_->send(data, length);
+}
+
+void ClientConnection::emitSessionEvent(uint64_t generation, const char* method, const char* data) {
+    if (lifecycleGeneration_.load(std::memory_order_acquire) != generation) return;
+    host_.onSessionEvent(generation, method, data);
 }
 
 void ClientConnection::closeSocket() {
@@ -346,7 +360,7 @@ void ClientConnection::micSendLoop() {
     }
 }
 
-void ClientConnection::recvLoop() {
+void ClientConnection::recvLoop(uint64_t generation) {
     AB_LOGI("[RECV] Thread started");
     host_.onWorkerThreadStart(Host::Worker::Receive);
     uint8_t buffer[4096];
@@ -355,7 +369,7 @@ void ClientConnection::recvLoop() {
         if (std::chrono::steady_clock::now() - lastServerPacket_ > std::chrono::seconds(5)) {
             AB_LOGI("[RECV] Server timeout");
             connected_ = false;
-            host_.onEvent("onDisconnected", "timeout");
+            emitSessionEvent(generation, "onDisconnected", "timeout");
             break;
         }
         const int received = receiveFrom(socket_, buffer, sizeof(buffer), serverAddr_);
@@ -370,18 +384,18 @@ void ClientConnection::recvLoop() {
         }
         if (n > 0) {
             lastServerPacket_ = std::chrono::steady_clock::now();
-            processPacket(plain, n);
+            processPacket(generation, plain, n);
         } else if (n < 0 && n != MBEDTLS_ERR_SSL_WANT_READ) {
             AB_LOGE("[RECV] DTLS recv error: -0x%04x", -n);
             connected_ = false;
-            host_.onEvent("onDisconnected", "dtls_error");
+            emitSessionEvent(generation, "onDisconnected", "dtls_error");
             break;
         }
     }
     AB_LOGI("[RECV] Thread exiting");
 }
 
-void ClientConnection::processPacket(const uint8_t* data, int length) {
+void ClientConnection::processPacket(uint64_t generation, const uint8_t* data, int length) {
     PacketHeader header;
     if (!readHeader(data, static_cast<size_t>(length), header) || header.version != PROTOCOL_VERSION) return;
     if (length != HEADER_SIZE + header.payloadLength) return;
@@ -402,7 +416,7 @@ void ClientConnection::processPacket(const uint8_t* data, int length) {
         if (payloadLength >= 1 && payload[0] == CTRL_DISCONNECT) {
             AB_LOGI("[RECV] Server sent disconnect");
             connected_ = false;
-            host_.onEvent("onDisconnected", "server_disconnect");
+            emitSessionEvent(generation, "onDisconnected", "server_disconnect");
         }
         break;
 
@@ -410,7 +424,7 @@ void ClientConnection::processPacket(const uint8_t* data, int length) {
         if (payloadLength == 2) {
             const std::string status = std::string("{\"micAllowed\":") + (payload[0] ? "true" : "false") +
                 ",\"clients\":" + std::to_string(payload[1]) + "}";
-            host_.onEvent("onSessionInfo", status.c_str());
+            emitSessionEvent(generation, "onSessionInfo", status.c_str());
         }
         break;
 
@@ -419,21 +433,18 @@ void ClientConnection::processPacket(const uint8_t* data, int length) {
         if (payloadLength > 0 && payloadLength <= 2032) {
             const std::string json(reinterpret_cast<const char*>(payload), payloadLength);
             if (json.find('\0') == std::string::npos)
-                host_.onEvent(header.type == PACKET_DESKTOP_STATE ? "onDesktopState" : "onDesktopResult", json.c_str());
+                emitSessionEvent(generation, header.type == PACKET_DESKTOP_STATE ? "onDesktopState" : "onDesktopResult", json.c_str());
         }
         break;
 
     case PACKET_MEDIA_INFO: {
         const std::string json(reinterpret_cast<const char*>(payload), payloadLength);
-        host_.onEvent("onMediaInfo", json.c_str());
+        emitSessionEvent(generation, "onMediaInfo", json.c_str());
         break;
     }
 
     case PACKET_PING: {
-        uint8_t pong[HEADER_SIZE];
-        writeHeader(pong, PACKET_PONG, 0);
-        std::memcpy(pong + 6, data + 6, 8); // echo timestamp
-        sendPacket(pong, sizeof(pong));
+        sendFramedPacket(PACKET_PONG, nullptr, 0, data + 6); // echo timestamp
         break;
     }
 
@@ -461,13 +472,13 @@ void ClientConnection::processPacket(const uint8_t* data, int length) {
                 settings.jitterMs, settings.frameMs, settings.frameSamples,
                 settings.frameSamples * 1000.0 / SAMPLE_RATE, settings.rawPcm ? "PCM" : "Opus");
         host_.onStreamSettings(settings);
-        if (settings.frameMsValid) host_.onEvent("onFrameSizeUpdate", std::to_string(settings.frameMs).c_str());
-        host_.onEvent("onSettingsUpdate", std::to_string(settings.jitterMs).c_str());
+        if (settings.frameMsValid) emitSessionEvent(generation, "onFrameSizeUpdate", std::to_string(settings.frameMs).c_str());
+        emitSessionEvent(generation, "onSettingsUpdate", std::to_string(settings.jitterMs).c_str());
         char config[128];
         std::snprintf(config, sizeof(config), "{\"jitter\":%u,\"samples\":%u,\"pcm\":%s}",
                       static_cast<unsigned>(settings.jitterMs), static_cast<unsigned>(settings.frameSamples),
                       settings.rawPcm ? "true" : "false");
-        host_.onEvent("onStreamConfig", config);
+        emitSessionEvent(generation, "onStreamConfig", config);
         break;
     }
     }

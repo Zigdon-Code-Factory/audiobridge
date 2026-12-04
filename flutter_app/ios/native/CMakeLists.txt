@@ -25,11 +25,15 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 # off omits OPUS_ARM_MAY_HAVE_NEON_INTR even though celt_neon_intr.c still compiles and calls
 # celt_inner_prod_neon(), so define the NEON intrinsics macros on the opus target directly.
 set(OPUS_MAY_HAVE_NEON OFF CACHE BOOL "" FORCE)
-if(NOT OPUS_DISABLE_INTRINSICS)
+set(_AB_IOS_ARM64 OFF)
+if(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64"))
+    set(_AB_IOS_ARM64 ON)
+endif()
+if(_AB_IOS_ARM64 AND NOT OPUS_DISABLE_INTRINSICS)
     set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
 endif()
 FetchContent_MakeAvailable(opus)
-if(NOT OPUS_DISABLE_INTRINSICS)
+if(_AB_IOS_ARM64 AND NOT OPUS_DISABLE_INTRINSICS)
     target_compile_definitions(opus PRIVATE OPUS_ARM_MAY_HAVE_NEON OPUS_ARM_MAY_HAVE_NEON_INTR)
 endif()
 

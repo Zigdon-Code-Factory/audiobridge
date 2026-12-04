@@ -31,11 +31,12 @@ final class AudioBridgePlugin: NSObject, FlutterPlugin {
     let plugin = AudioBridgePlugin(channel: channel)
     shared = plugin
     registrar.addMethodCallDelegate(plugin, channel: channel)
-    ab_set_event_handler { method, data in
+    ab_set_event_handler { generation, method, data in
       guard let method = method else { return }
       let name = String(cString: method)
       let payload = data.map { String(cString: $0) } ?? ""
       DispatchQueue.main.async {
+        guard generation == 0 || generation == ab_current_network_op() else { return }
         AudioBridgePlugin.shared?.channel.invokeMethod(name, arguments: payload)
       }
     }

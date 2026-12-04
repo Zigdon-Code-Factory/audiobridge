@@ -185,6 +185,28 @@ int main() {
     assert(result.rfind("accepted", 0) != 0 && !client.isConnected());
     assert(!server.isConnected());
 
+    // Lifecycle generation ordering: a stale connect never establishes a session,
+    // and a stale disconnect never tears down a newer active connection.
+    {
+        const uint64_t staleConnectGen = client.beginLifecycleOp();
+        const uint64_t newerGen = client.beginLifecycleOp();
+        assert(staleConnectGen < newerGen);
+        assert(client.connectWithGeneration("127.0.0.1", port, "Client test", id.c_str(), key.c_str(),
+                                            staleConnectGen) == "timeout");
+        assert(!client.isConnected());
+
+        const uint64_t staleDisconnectGen = client.beginLifecycleOp();
+        const uint64_t liveConnectGen = client.beginLifecycleOp();
+        assert(client.connectWithGeneration("127.0.0.1", port, "Client test", id.c_str(), key.c_str(),
+                                            liveConnectGen) == "accepted");
+        assert(client.isConnected());
+        client.disconnectWithGeneration(staleDisconnectGen);
+        assert(client.isConnected());
+        client.disconnectWithGeneration(client.beginLifecycleOp());
+        assert(!client.isConnected());
+        eventually([&] { return !server.isConnected(); });
+    }
+
     // The stored key reconnects without pairing again.
     const size_t pairPrompts = host.count("onPairPending");
     assert(client.connect("127.0.0.1", port, "Client test", id.c_str(), key.c_str()) == "accepted");

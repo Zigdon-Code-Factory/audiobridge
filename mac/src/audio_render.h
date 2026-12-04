@@ -30,6 +30,9 @@ private:
 
     std::mutex bufferMutex_;
     std::vector<float> audioBuffer_;
+    AudioConverterRef converter_ = nullptr;
+    AudioStreamBasicDescription outFmt_{};
+    std::vector<float> pushScratch_;
 
     uint32_t deviceId_ = 0;
     void* audioUnit_ = nullptr;
