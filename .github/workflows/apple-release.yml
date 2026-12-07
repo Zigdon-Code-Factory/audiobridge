@@ -5,13 +5,14 @@ on:
   push:
     branches:
       - 'release/v*'
+      - 'apple-build/v*'
 
 permissions:
   contents: read
 
 jobs:
   apple:
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       FLUTTER_VERSION: '3.41.4'
     steps:
