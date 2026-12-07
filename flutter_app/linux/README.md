@@ -189,4 +189,6 @@ long-duration LAN playback still need target-device testing.
 
 The 0.3.1 published release reports passing all six Linux client/server CI
 jobs; the table above retains the original 0.3.0 port's recorded test counts,
-not fresh execution evidence. See [REVIEW.md](../../REVIEW.md).
+not fresh execution evidence. The [0.3.2 client CI](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47854322087)
+again passed all three Linux client jobs, including Debian PipeWire checks.
+See [REVIEW.md](../../REVIEW.md).

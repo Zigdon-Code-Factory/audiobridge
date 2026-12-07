@@ -7,6 +7,12 @@ reports passing all six Linux server/client CI jobs. The current release
 includes all three distro CPU bundles and the optional Ubuntu CUDA bundle.
 No new physical-device/GPU certification is implied.
 
+The 0.3.2 release rebuilt the three CPU servers and Ubuntu CUDA server
+through [Linux server CI](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47854321742)
+and all three [Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47854322087).
+Every job passed, including the eight server suites per configuration and
+synthetic routing/packaging checks. GPU hardware validation remains pending.
+
 ## Acceptance baseline
 
 The reference is the Windows 0.2.9 server at master commit `9772af7`, not the

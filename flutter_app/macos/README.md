@@ -14,7 +14,7 @@ For a prebuilt-app installation, first pairing and audio setup, see the
 - Apple Silicon for the published `AudioBridge-Client-macOS-arm64.zip`.
   Download from the [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest),
   verify against `SHA256SUMS.txt`, and extract `AudioBridge Client.app`.
-- The locally built download is not notarized. Follow macOS's normal approval
+- The download is not notarized. Follow macOS's normal approval
   prompts for opening it. No DMG or notarized installer is supplied.
 
 ## Build and run
@@ -34,8 +34,9 @@ open "build/macos/Build/Products/Release/AudioBridge Client.app"
 
 Xcode runs `macos/native/build_native.sh` to build the C++ library and pinned
 Opus 1.5.2/mbedTLS 3.6.2 dependencies into `build/macos-native/`. The native
-configuration supports architecture lists; Intel/universal runtime support
-has not been verified by the 0.3.1 release.
+configuration supports architecture lists. The 0.3.2 hosted build includes
+arm64 and x86_64 slices, but only Apple Silicon is the supported download
+target; physical Intel/Apple Silicon runtime audio is not verified.
 
 ## Use the client
 

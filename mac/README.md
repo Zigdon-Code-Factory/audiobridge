@@ -30,8 +30,9 @@ cmake --build mac/build --parallel
 ```
 
 CMake fetches Opus 1.5.2, mbedTLS 3.6.2 and webview 0.12.0; it links the
-CoreAudio, AudioToolbox and CoreFoundation frameworks. The release has been
-built on Apple Silicon; Intel Mac builds have not been release-validated.
+CoreAudio, AudioToolbox and CoreFoundation frameworks. The published 0.3.2
+server is cross-built on hosted macOS for Apple Silicon (arm64); Intel Mac
+server builds and physical Apple Silicon audio have not been release-validated.
 
 ## Audio routing and pairing
 

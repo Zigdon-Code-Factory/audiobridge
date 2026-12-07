@@ -9,6 +9,26 @@ are retained.
 The Windows, Android, Linux CPU/CUDA and macOS asset names remain unchanged.
 iOS remains source-build only; no device-signed IPA is provided.
 
+### Validation
+
+- Windows: rebuilt server/updater; all 11 native suites and 72 desktop UI
+  scenarios passed. The complete ZIP passed the production updater's archive checks.
+- Android: release APK version 0.3.2/build 18, 75 Flutter tests and 8 release
+  unit tests passed. Its application ID and signing certificate match 0.3.1.
+- Linux: all three distro clients, three CPU servers and Ubuntu CUDA server
+  built and passed their CI tests, including virtual audio and archive checks.
+  The existing Inworld model and license are preserved; NVIDIA hardware
+  inference is not certified by a CPU-only runner.
+- Apple: macOS arm64 server and universal client (including arm64) built on an
+  Intel macOS runner; bundle version and architecture checks and macOS client
+  code-signature verification passed. The iOS simulator build also passed.
+  Apple packages are not notarized; real-device audio is not certified.
+- Includes `AudioBridge-Documentation-v0.3.2.zip` with the complete updated
+  guides. Use the [latest stable release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest)
+  and its `SHA256SUMS.txt` for downloads.
+
+See [validation history](REVIEW.md) for details and CI evidence.
+
 ## AudioBridge 0.3.1
 
 Released December 4, 2026. See the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)

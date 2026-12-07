@@ -1,3 +1,34 @@
+# Release validation — 0.3.2 (2026-12-07)
+
+0.3.2 is a documentation/version and release-build refresh of 0.3.1, not an
+audio or protocol feature change. Android build 18 retains the existing app
+identifier and signing certificate. The release binaries were rebuilt from
+the versioned source; validation results below are fresh for this release.
+
+| Target | Result |
+| --- | --- |
+| Windows server/updater | Release build, 3 server/DSP/updater suites and 8 standalone client/server suites passed; packaged ZIP accepted by `updater_test`. |
+| Windows desktop UI | 72 visual scenarios plus keyboard, accessibility, routing, PC mic, pairing/permissions and updater workflows passed. |
+| Android client | 75 Flutter tests, 8 Android release unit tests, release build, APK package/version check and exact 0.3.1 signing-certificate match passed. |
+| Linux server: Ubuntu 24.04, Debian 12, Arch CPU; Ubuntu 24.04 CUDA | 4 CI jobs passed (8 native suites each, synthetic audio/GUI routing and packaged bundle verification). CUDA build tested without usable GPU. |
+| Linux client: Ubuntu 24.04, Debian 12, Arch | 3 CI jobs passed (Flutter, native transport, virtual audio and distro bundles); Debian PipeWire fixture passed. |
+| macOS server/client | Hosted Intel macOS runner built an arm64 server and universal client with arm64 support. Archive/architecture, app version/build and client code signature verified; no Apple Silicon runtime hardware test. |
+| iOS client | iOS simulator debug build and bundle version/build assertions passed; no signed physical-device IPA. |
+
+CI evidence: [Linux servers](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47854321742),
+[Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47854322087),
+and [Apple build jobs](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47860223384).
+The unchanged Inworld model and accompanying notice were recovered from the
+checksum-pinned prior release for the Linux packages. All app packages are
+versioned 0.3.2; normal stable release asset names and compatibility APK alias
+are retained. Documentation-only additions to the final release commit do not
+change the compiled application code.
+
+No new physical Bluetooth, Wi-Fi soak, live virtual-driver, real Linux GPU,
+macOS/iOS audio hardware or notarization checks are claimed.
+
+---
+
 # Baseline release validation — 0.3.1 (2026-12-04)
 
 This is a historical engineering record. The prior release is 0.3.1 at

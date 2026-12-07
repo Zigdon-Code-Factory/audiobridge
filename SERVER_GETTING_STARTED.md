@@ -148,7 +148,7 @@ automatic system playback loopback.
    cd "$HOME/AudioBridgeServer"
    ```
 
-   It is a locally built, non-notarized download. Follow normal macOS
+   It is a non-notarized download. Follow normal macOS
    app-opening/security prompts; do not disable system security globally.
    No root access is required.
 3. The server captures the **default input** selected in System Settings >

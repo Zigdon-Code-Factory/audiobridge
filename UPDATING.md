@@ -103,7 +103,7 @@ upgrade compatibility. It is not a production-key migration or Play Store
 release. Do not replace that identity without an explicit signing/data-migration
 plan. No signing keys belong in this repository. Windows artifacts are unsigned;
 an initial manual download may trigger SmartScreen.
-Apple releases are locally built/non-notarized; device-signed iOS distribution
+Apple releases are non-notarized; device-signed iOS distribution
 would require its own Apple provisioning and release process.
 
 ## Publishing
@@ -123,20 +123,27 @@ would require its own Apple provisioning and release process.
 3. Run the [host/UI/native regression suites](tests/README.md), including
    `updater_test`, `client_audio_test` and `client_connection_test`, Android
    unit tests and the Linux client/server CI matrices.
+   The release branch workflows (`release/v*`) also build the distro-specific
+   Linux CPU/CUDA archives and native Apple targets. The Apple workflow uses
+   an Intel macOS host to cross-build the arm64 server, compile/verify the
+   universal client, and build the iOS simulator. Check all jobs and collect
+   artifacts before publishing; no device-signed iOS IPA is generated.
 4. Run `windows/package-release.ps1` with a fresh output directory. It bundles
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
    create a GitHub release with `AudioBridge-Client-Android.apk` (and the
    compatibility copy `AudioBridge-Android.apk`), `AudioBridge-Server-Windows-x64.zip`,
-   the Linux and macOS archives and `SHA256SUMS.txt`.
+   the Linux and macOS archives, complete documentation ZIP and `SHA256SUMS.txt`.
    Use `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` for
    CPU bundles and `audiobridge-client-{arch,debian-12,ubuntu-24.04}-x64.tar.gz`
    for receivers; optional NVIDIA bundle `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz`.
    On macOS, archive `AudioBridge Client.app` as `AudioBridge-Client-macOS-arm64.zip`
    and the server binary as `AudioBridge-Server-macOS-arm64.tar.gz`.
    Extend the packaging script's initial checksum manifest to include every
-   published installable asset, including Linux and macOS downloads.
+   published asset (except the checksum manifest itself), including Linux,
+   macOS and documentation downloads. Upload to a draft and verify asset
+   digests before publishing as the latest stable release.
    GitHub must expose each
    installable asset's `sha256:` digest before the release is published as latest.
 6. For the live Android upgrade test, an internal bootstrap can be built from the

@@ -141,7 +141,8 @@ reinstalling with the same signing identity.
 ## macOS
 
 **Requirements:** macOS 12 or newer and an Apple Silicon Mac (M-series chip)
-for the published arm64 client. There is no published Intel Mac client build.
+for the supported arm64 client download. Its universal app includes an
+Intel slice, but Intel runtime behavior has not been release-validated.
 
 1. Download [AudioBridge-Client-macOS-arm64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/AudioBridge-Client-macOS-arm64.zip).
    Do not download the similarly named macOS **Server** archive unless this

@@ -26,7 +26,8 @@ audio and optionally returns a microphone. Install them separately.
 For Linux, replace `<distro>` with `arch`, `debian-12`, or `ubuntu-24.04`.
 An optional `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` bundle requires
 compatible NVIDIA drivers and CUDA/cuDNN libraries. Apple downloads are
-non-notarized; Intel Mac builds are not part of the published release.
+non-notarized. The supported Apple download target is Apple Silicon; Intel
+Mac runtime behavior has not been release-validated.
 
 **Setting up the computer that sends audio?** Follow the
 [server getting-started guide](SERVER_GETTING_STARTED.md):
@@ -96,8 +97,11 @@ publisher instructions.
   [separate virtual-speaker driver](windows/driver/README.md)
 - [Linux server parity](linux/PARITY.md) and [regression tests](tests/README.md)
 
-The 0.3.1 baseline reports passing Windows/Android/Flutter tests, macOS builds,
-an iOS simulator build and all six Linux CI jobs. Physical Apple-device audio,
-Bluetooth hardware, real-GPU inference on Linux, and end-to-end latency under
-real network conditions still need target-device validation. See the
-[published release's validation notes](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1).
+The 0.3.2 release rebuild passed 11 Windows native suites, 72 Windows desktop UI
+scenarios, 75 Flutter tests, 8 Android release unit tests, all seven Linux
+client/server CPU/CUDA jobs, the macOS server and client builds, and the iOS
+simulator build. The macOS packages were compiled on a hosted Intel Mac for
+Apple Silicon support and their architectures/version metadata were checked.
+Physical Apple-device audio, Bluetooth hardware, real-GPU inference on Linux,
+notarization, and end-to-end latency on real networks remain unverified. See
+[validation history](REVIEW.md) and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.2).
