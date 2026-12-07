@@ -1,7 +1,7 @@
 # AudioBridge Client (Flutter)
 
 The shared Flutter receiver plays PC audio and optionally returns a microphone
-over authenticated DTLS. Current release: **0.3.1**, Android build **17**.
+over authenticated DTLS. Current release: **0.3.2**, Android build **18**.
 
 For installation and first-time setup, start with the
 [getting-started guide](../GETTING_STARTED.md): [Android](../GETTING_STARTED.md#android),

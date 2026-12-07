@@ -1,7 +1,7 @@
 # AudioBridge Linux streaming server
 
 The top-level `linux/` application is the PC **sender/server**, not the
-[Flutter receiver](../flutter_app/linux/README.md). In 0.3.1 it uses the shared
+[Flutter receiver](../flutter_app/linux/README.md). In 0.3.2 it uses the shared
 Windows desktop controls and voice-processing pipeline with native Linux audio
 and desktop services. A Linux PC can stream to Android, iOS, macOS or Linux receivers
 that support the AudioBridge v2 protocol.
@@ -110,7 +110,7 @@ x64; other architectures require a compatible external ONNX Runtime.
 
 ### GPU acceleration
 
-The default CPU bundle works without proprietary GPU dependencies. The 0.3.1
+The default CPU bundle works without proprietary GPU dependencies. The 0.3.2
 release also publishes `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` as a
 separate manually updated NVIDIA bundle. To build
 the NVIDIA version with the pinned CUDA-enabled ONNX Runtime, use a **separate**

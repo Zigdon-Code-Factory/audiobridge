@@ -2,6 +2,9 @@ name: Flutter Linux client
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'release/v*'
   pull_request:
     paths:
       - "flutter_app/**"

@@ -6,7 +6,7 @@ The speaker/tap driver documented below is independent.
 
 This experimental Windows 10/11 **WaveRT virtual speaker driver** is intended
 to reduce loopback capture buffering by providing a direct tap. It is not
-installed by the 0.3.1 release. The normal server works without it through
+installed by the 0.3.2 release. The normal server works without it through
 WASAPI loopback. It is separate from the optional capture-only AudioBridge
 Microphone driver; neither is a release-certified VB-CABLE replacement.
 
@@ -42,6 +42,6 @@ verified end-to-end audio latency or a guarantee on physical hardware.
      supported test-signing procedure rather than changing boot security on an
      everyday PC. The separate installer is `install_driver.ps1`.
 
-No new live speaker-driver validation is reported in the 0.3.1 release. Test
+No new live speaker-driver validation is reported in the 0.3.2 release. Test
 kernel stability, routing, actual capture periods, underruns and latency on
 the target system before relying on it. See the [Windows server guide](../README.md).

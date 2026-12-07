@@ -2,6 +2,9 @@ name: Linux streaming server
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'release/v*'
   pull_request:
     paths:
       - "linux/**"
@@ -17,6 +20,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        distro: [ubuntu-24.04, debian-12, arch]
+        ort: ${{ startsWith(github.ref, 'refs/heads/release/v') && fromJSON('["cpu","cuda"]') || fromJSON('["cpu"]') }}
+        exclude:
+          - distro: debian-12
+            ort: cuda
+          - distro: arch
+            ort: cuda
         include:
           - distro: ubuntu-24.04
             image: ubuntu:24.04
@@ -39,7 +49,7 @@ jobs:
         if: matrix.package_manager == 'apt'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 nodejs \
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake ninja-build pkg-config python3 nodejs \
             libpulse-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev \
             pulseaudio pulseaudio-utils xvfb xauth passwd util-linux dbus-daemon
       - name: Install dependencies (Arch)
@@ -48,9 +58,24 @@ jobs:
           pacman -Syu --noconfirm --needed ca-certificates git base-devel cmake ninja pkgconf python nodejs \
             libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib pulseaudio xorg-server-xvfb xorg-xauth mesa dbus
       - uses: actions/checkout@v4
+      - name: Restore the unchanged licensed Inworld model for release bundles
+        if: startsWith(github.ref, 'refs/heads/release/v')
+        run: |
+          curl --fail --location --retry 3 -o /tmp/ab-model-source.tar.gz \
+            https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-server-ubuntu-24.04-x64.tar.gz
+          echo '7243e7f860ae9ee09c0fc6dac8574da82a70b638932c61a980077fc81dd6f954  /tmp/ab-model-source.tar.gz' | sha256sum -c -
+          mkdir -p linux/release-models
+          tar -xzf /tmp/ab-model-source.tar.gz -C linux/release-models --strip-components=2 \
+            bundle/voice-models/inworld_realtime_fp16.onnx \
+            bundle/voice-models/licenses/inworld-voice-isolator.txt
       - name: Build server and baseline tests
         run: |
-          cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          model_args=()
+          if test -f linux/release-models/inworld_realtime_fp16.onnx; then
+            model_args=(-DAUDIOBRIDGE_INWORLD_MODEL="$PWD/linux/release-models/inworld_realtime_fp16.onnx" -DAUDIOBRIDGE_INWORLD_LICENSE="$PWD/linux/release-models/licenses/inworld-voice-isolator.txt")
+          fi
+          cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DAUDIOBRIDGE_ORT_VARIANT=${{ matrix.ort }} "${model_args[@]}"
           cmake --build linux/build --parallel 2
           ctest --test-dir linux/build --output-on-failure
       - name: Virtual audio routes and actual GTK server/receiver
@@ -73,13 +98,18 @@ jobs:
           ! grep -q 'not found' /tmp/server-deps
           runuser -u ab-test -- bash flutter_app/linux/native/tests/run_virtual_audio_test.sh -- \
             xvfb-run -a linux/build/package/bundle/audiobridge-server --smoke-test
-          name=audiobridge-server-${{ matrix.distro }}-x64.tar.gz
+          name=audiobridge-server-${{ matrix.distro }}${{ matrix.ort == 'cuda' && '-cuda' || '' }}-x64.tar.gz
           tar -C linux/build/package -czf "linux/build/$name" bundle
-          linux/build/linux_update_test "linux/build/$name"
+          if test '${{ matrix.ort }}' = cpu; then
+            linux/build/linux_update_test "linux/build/$name"
+          else
+            test ! -e linux/build/package/bundle/.audiobridge-portable
+            test -f linux/build/package/bundle/lib/libonnxruntime_providers_cuda.so
+          fi
           (cd linux/build && sha256sum "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: audiobridge-server-${{ matrix.distro }}-x64
+          name: audiobridge-server-${{ matrix.distro }}${{ matrix.ort == 'cuda' && '-cuda' || '' }}-x64
           path: |
-            linux/build/audiobridge-server-${{ matrix.distro }}-x64.tar.gz
-            linux/build/audiobridge-server-${{ matrix.distro }}-x64.tar.gz.sha256
+            linux/build/audiobridge-server-${{ matrix.distro }}${{ matrix.ort == 'cuda' && '-cuda' || '' }}-x64.tar.gz
+            linux/build/audiobridge-server-${{ matrix.distro }}${{ matrix.ort == 'cuda' && '-cuda' || '' }}-x64.tar.gz.sha256

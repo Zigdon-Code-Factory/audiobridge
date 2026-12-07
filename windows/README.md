@@ -13,7 +13,7 @@ the [Windows server getting-started guide](../SERVER_GETTING_STARTED.md#windows)
 
 Download `AudioBridge-Server-Windows-x64.zip` from the
 [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest)
-(currently 0.3.1). Verify its SHA-256 against `SHA256SUMS.txt`, extract the
+(currently 0.3.2). Verify its SHA-256 against `SHA256SUMS.txt`, extract the
 whole ZIP to a user-writable folder and run `audiobridge-server.exe`.
 Microsoft Edge WebView2 Runtime is required. Keep the updater, runtime DLLs,
 `voice-models/` and licenses together. Windows 10/11 x64 is the supported

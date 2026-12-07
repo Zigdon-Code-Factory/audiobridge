@@ -4,7 +4,7 @@ Run **AudioBridge Server** on the computer whose sound you want to share.
 Run **AudioBridge Client** on the phone, tablet or desktop that will listen.
 The server can also accept an eligible client's microphone for calls.
 
-This guide covers the **0.3.1** server release on all three supported server
+This guide covers the **0.3.2** server release on all three supported server
 platforms. Download only the archive that matches your sending computer:
 
 - [Windows](#windows)
@@ -40,7 +40,7 @@ those devices or on a Mac/Linux computer, use the
 **Requirements:** Windows 10/11 x64 and Microsoft Edge WebView2 Runtime.
 Windows on ARM/32-bit Windows are not supported by the published build.
 
-1. Download [AudioBridge-Server-Windows-x64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/AudioBridge-Server-Windows-x64.zip).
+1. Download [AudioBridge-Server-Windows-x64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/AudioBridge-Server-Windows-x64.zip).
 2. In File Explorer, right-click the verified ZIP and choose **Extract All**.
    Extract it into a folder you own, such as `Documents\AudioBridgeServer`.
    Keep `audiobridge-server.exe`, `audiobridge-updater.exe`, DLLs,
@@ -82,12 +82,12 @@ with `pipewire-pulse`). The release includes distro-specific CPU builds.
 
    | Distribution | Download |
    | --- | --- |
-   | Ubuntu 24.04 x64 | [audiobridge-server-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-server-ubuntu-24.04-x64.tar.gz) |
-   | Debian 12 x64 | [audiobridge-server-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-server-debian-12-x64.tar.gz) |
-   | Arch Linux x64 | [audiobridge-server-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-server-arch-x64.tar.gz) |
+   | Ubuntu 24.04 x64 | [audiobridge-server-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-server-ubuntu-24.04-x64.tar.gz) |
+   | Debian 12 x64 | [audiobridge-server-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-server-debian-12-x64.tar.gz) |
+   | Arch Linux x64 | [audiobridge-server-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-server-arch-x64.tar.gz) |
 
    Start with the CPU bundle. An optional
-   [Ubuntu 24.04 CUDA server](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz)
+   [Ubuntu 24.04 CUDA server](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz)
    requires compatible NVIDIA hardware, drivers and CUDA/cuDNN libraries;
    it is not needed for basic streaming or CPU voice cleanup.
 2. Install any missing runtime packages for your distribution. You do not
@@ -135,7 +135,7 @@ No Intel Mac release has been validated/published. The server has a smaller
 feature set than Windows/Linux, including default-input capture rather than
 automatic system playback loopback.
 
-1. Download [AudioBridge-Server-macOS-arm64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/AudioBridge-Server-macOS-arm64.tar.gz).
+1. Download [AudioBridge-Server-macOS-arm64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/AudioBridge-Server-macOS-arm64.tar.gz).
    The similarly named macOS **Client** ZIP is the receiver; use the server
    archive when this Mac is the sending computer.
 2. Verify and extract the download into a folder you own. The archive

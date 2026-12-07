@@ -1,6 +1,6 @@
 # AudioBridge Client for iPhone and iPad
 
-The iOS client is included in 0.3.1 (iOS/iPadOS deployment target 13.0). The
+The iOS client is included in 0.3.2 (iOS/iPadOS deployment target 13.0). The
 release passed a simulator build, but no device-signed IPA or App Store/TestFlight
 release is published. Build and sign it on a Mac to install it on your device.
 For a first installation and connection, see the

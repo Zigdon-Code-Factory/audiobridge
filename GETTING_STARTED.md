@@ -4,7 +4,7 @@ Use **AudioBridge Client** to listen to audio from another computer on your
 local network. You can also send your device's microphone back to that computer
 for calls, games, and voice chat.
 
-This guide covers all four available client platforms in **AudioBridge 0.3.1**:
+This guide covers all four available client platforms in **AudioBridge 0.3.2**:
 
 - [Android phones and tablets](#android)
 - [iPhone and iPad](#iphone-and-ipad)
@@ -47,8 +47,8 @@ from that release. See [download verification](#verify-a-downloaded-file).
 the current Flutter tooling; Android 8.1/API 27 or newer is recommended for
 low-latency playback).
 
-1. Download [AudioBridge-Client-Android.apk](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/AudioBridge-Client-Android.apk)
-   to your phone. This is version 0.3.1, build 17. The identical legacy-named
+1. Download [AudioBridge-Client-Android.apk](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/AudioBridge-Client-Android.apk)
+   to your phone. This is version 0.3.2, build 18. The identical legacy-named
    `AudioBridge-Android.apk` is intended for older in-app updaters.
 2. Open the APK from your Downloads or Files app. If Android asks, grant that
    installer source permission to install apps and confirm the normal system
@@ -83,7 +83,7 @@ with Xcode, Git, Flutter and CMake 3.21+, and an Apple developer signing team
 (a Personal Team can be used for local testing).
 
 There is currently **no App Store download, TestFlight release or signed IPA**.
-Version 0.3.1 includes the iOS client source; you must build and sign it on a
+Version 0.3.2 includes the iOS client source; you must build and sign it on a
 Mac. The simulator build passed release validation, but physical iPhone
 installation and audio still require target-device testing.
 
@@ -94,7 +94,7 @@ installation and audio still require target-device testing.
    workspace on the Mac:
 
    ```bash
-   git clone --branch v0.3.1 https://github.com/Zigdon-Code-Factory/audiobridge.git
+   git clone --branch v0.3.2 https://github.com/Zigdon-Code-Factory/audiobridge.git
    cd audiobridge/flutter_app
    flutter pub get
    open ios/Runner.xcworkspace
@@ -143,7 +143,7 @@ reinstalling with the same signing identity.
 **Requirements:** macOS 12 or newer and an Apple Silicon Mac (M-series chip)
 for the published arm64 client. There is no published Intel Mac client build.
 
-1. Download [AudioBridge-Client-macOS-arm64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/AudioBridge-Client-macOS-arm64.zip).
+1. Download [AudioBridge-Client-macOS-arm64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/AudioBridge-Client-macOS-arm64.zip).
    Do not download the similarly named macOS **Server** archive unless this
    Mac is the computer sending audio.
 2. Verify the archive and extract it in Finder. Move the extracted
@@ -180,9 +180,9 @@ PulseAudio-compatible audio service (PulseAudio or PipeWire with
 
    | Distribution | Download |
    | --- | --- |
-   | Ubuntu 24.04 x64 | [audiobridge-client-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-client-ubuntu-24.04-x64.tar.gz) |
-   | Debian 12 x64 | [audiobridge-client-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-client-debian-12-x64.tar.gz) |
-   | Arch Linux x64 | [audiobridge-client-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/audiobridge-client-arch-x64.tar.gz) |
+   | Ubuntu 24.04 x64 | [audiobridge-client-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-client-ubuntu-24.04-x64.tar.gz) |
+   | Debian 12 x64 | [audiobridge-client-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-client-debian-12-x64.tar.gz) |
+   | Arch Linux x64 | [audiobridge-client-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/audiobridge-client-arch-x64.tar.gz) |
 
 2. Install missing runtime packages if needed (not the full Flutter build
    toolchain). For the existing desktop audio service, ensure `pactl info`
@@ -355,7 +355,7 @@ removal, gate and other effects, if needed.
 
 ### Verify a downloaded file
 
-Download the release's [`SHA256SUMS.txt`](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.1/SHA256SUMS.txt)
+Download the release's [`SHA256SUMS.txt`](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.2/SHA256SUMS.txt)
 and compare the hash of the exact file you downloaded. For example, on the
 computer where it was downloaded:
 

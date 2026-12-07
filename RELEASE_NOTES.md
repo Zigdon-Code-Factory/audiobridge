@@ -1,4 +1,15 @@
-# AudioBridge 0.3.1
+# AudioBridge 0.3.2
+
+Documentation and packaging patch; the app version is 0.3.2 (Android build
+18). No new audio or protocol features. See [client getting started](GETTING_STARTED.md)
+and [server getting started](SERVER_GETTING_STARTED.md) for complete platform
+setup. Application identifiers, pairings and the Android signing identity
+are retained.
+
+The Windows, Android, Linux CPU/CUDA and macOS asset names remain unchanged.
+iOS remains source-build only; no device-signed IPA is provided.
+
+## AudioBridge 0.3.1
 
 Released December 4, 2026. See the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)
 and [installation guide](README.md). New receivers can follow the
@@ -209,7 +220,7 @@ Open **Audio Processing → Model & rendering device** on Windows to select a cl
 - **App updates** on both platforms: verified downloads, retained settings and
   pairings, Windows restart/install and Android's normal system confirmation.
 
-For current installation and compatibility requirements, use the 0.3.1
+For current installation and compatibility requirements, use the 0.3.2
 instructions above and [UPDATING.md](UPDATING.md). The 0.2.x archive and
 executable names are historical; the 0.3.1 Windows rename requires a manual
 upgrade. A calling-app microphone still needs an appropriate virtual audio

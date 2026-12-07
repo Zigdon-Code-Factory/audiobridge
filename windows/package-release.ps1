@@ -1,7 +1,7 @@
 param(
-    [string]$Version = '0.3.1',
+    [string]$Version = '0.3.2',
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.3.1'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.3.2'),
     [string]$VisualStudioDirectory = '',
     [string]$DependencyDirectory = (Join-Path $PSScriptRoot 'build/_deps')
 )

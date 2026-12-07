@@ -1,8 +1,8 @@
 # Updates and release versions
 
-Current release: **0.3.1 / Android build 17**, published December 4, 2026.
+Current release: **0.3.2 / Android build 18**.
 See [downloads and setup](README.md) and the
-[official GitHub release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1).
+[official GitHub release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.2).
 
 ## Using the update buttons
 
@@ -28,8 +28,8 @@ See [downloads and setup](README.md) and the
 - **iOS/iPadOS:** build and reinstall with the same bundle ID and signing team;
   no published IPA or in-app updater is available. See [iOS build guide](flutter_app/ios/README.md).
 - **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, back up settings and pairings, extract the full Windows ZIP over your existing folder, launch `audiobridge-server.exe`, and update pinned shortcuts. Remove the obsolete `audiobridge.exe` after confirming the upgrade. Future releases from 0.3.1 onward can use **App updates** as usual.
-- **Android 0.3.0** can upgrade to 0.3.1 via **App updates** because 0.3.1 publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
-- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 using **App updates**.
+- **Android 0.3.0** can upgrade to 0.3.2 via **App updates** because the release publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
+- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.2 using **App updates**.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
   microphone driver, VB-CABLE, Windows defaults, or another device's permissions.
@@ -92,9 +92,9 @@ closing AudioBridge and confirming the update succeeded.
 
 ## Versioning and signing
 
-The public release is **0.3.1**, following the 0.2.0 overhaul. Intermediate local
-builds used `1.0.x` display names. Android 0.3.1 has
-`versionCode` **17**, higher than the previous build 16, so changing the display
+The public release is **0.3.2**, following the 0.2.0 overhaul. Intermediate local
+builds used `1.0.x` display names. Android 0.3.2 has
+`versionCode` **18**, higher than the previous build 17, so changing the display
 version does not require uninstalling or clearing app data. Future releases must
 increase both the semantic version and Android build number.
 
@@ -127,7 +127,7 @@ would require its own Apple provisioning and release process.
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
-   create a GitHub release with `AudioBridge-Client-Android.apk` (and the 0.3.1
+   create a GitHub release with `AudioBridge-Client-Android.apk` (and the
    compatibility copy `AudioBridge-Android.apk`), `AudioBridge-Server-Windows-x64.zip`,
    the Linux and macOS archives and `SHA256SUMS.txt`.
    Use `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` for

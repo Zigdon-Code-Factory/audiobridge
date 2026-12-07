@@ -1,6 +1,6 @@
-# Current release validation — 0.3.1 (2026-12-04)
+# Baseline release validation — 0.3.1 (2026-12-04)
 
-This is a historical engineering record. The current release is 0.3.1 at
+This is a historical engineering record. The prior release is 0.3.1 at
 tag `v0.3.1` (merge commit `c60e5a4`); see the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)
 for associated downloads and validation claims. The updated implementation
 adds the native iOS and macOS clients, fixes the macOS server build and

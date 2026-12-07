@@ -1,7 +1,7 @@
 # AudioBridge Server for macOS
 
 This is the native C++ **sender/server**, not the
-[Flutter macOS client](../flutter_app/macos/README.md). AudioBridge 0.3.1
+[Flutter macOS client](../flutter_app/macos/README.md). AudioBridge 0.3.2
 includes an Apple Silicon build and fixes the Opus NEON build, CoreAudio
 callbacks, capture remainder handling, sample-format conversion and stream
 port binding.

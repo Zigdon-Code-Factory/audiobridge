@@ -1,0 +1,63 @@
+name: Apple client and server release builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'release/v*'
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    runs-on: macos-15
+    env:
+      FLUTTER_VERSION: '3.41.4'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Apple Silicon toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          cmake --version
+      - name: Build native macOS server
+        run: |
+          cmake -S mac -B mac/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build mac/build --parallel 3
+          test "$(lipo -archs mac/build/audiobridge-server)" = arm64
+          otool -L mac/build/audiobridge-server
+          mkdir -p mac/build/package/licenses
+          cp mac/build/audiobridge-server mac/build/package/
+          cp mac/build/_deps/opus-src/COPYING mac/build/package/licenses/opus.txt
+          cp mac/build/_deps/mbedtls-src/LICENSE mac/build/package/licenses/mbedtls.txt
+          cp mac/build/_deps/webview-src/LICENSE mac/build/package/licenses/webview.txt
+          cp mac/README.md mac/build/package/README.md
+          tar -C mac/build/package -czf mac/build/AudioBridge-Server-macOS-arm64.tar.gz audiobridge-server README.md licenses
+      - name: Install pinned Flutter SDK
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" config --no-analytics --enable-macos-desktop
+      - name: Test shared Flutter UI and build Apple clients
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter test --no-pub
+          flutter build macos --release
+          app='build/macos/Build/Products/Release/AudioBridge Client.app'
+          lipo -verify_arch arm64 "$app/Contents/MacOS/AudioBridge Client"
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${version%+*}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" = "${version#*+}"
+          ditto -c -k --sequesterRsrc --keepParent "$app" build/AudioBridge-Client-macOS-arm64.zip
+          flutter build ios --simulator --debug
+          test -d build/ios/iphonesimulator/Runner.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/ios/iphonesimulator/Runner.app/Info.plist)" = "${version%+*}"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' build/ios/iphonesimulator/Runner.app/Info.plist)" = "${version#*+}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audiobridge-apple-arm64
+          path: |
+            mac/build/AudioBridge-Server-macOS-arm64.tar.gz
+            flutter_app/build/AudioBridge-Client-macOS-arm64.zip
