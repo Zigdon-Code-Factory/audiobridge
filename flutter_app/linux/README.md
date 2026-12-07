@@ -1,9 +1,20 @@
 # AudioBridge Linux client
 
-The existing Flutter receiver now has a native Linux backend. **This is the
+AudioBridge 0.3.1 includes the native Linux receiver introduced in 0.3.0. **This is the
 client/receiver**, not the separate PC streaming server in the repository's
 top-level `linux/` directory. You can run the receiver on a Linux laptop or
 desktop and receive audio from an AudioBridge PC without an Android device.
+
+For the current x64 release, download the matching archive from the
+[latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest):
+`audiobridge-client-arch-x64.tar.gz`, `audiobridge-client-debian-12-x64.tar.gz`
+or `audiobridge-client-ubuntu-24.04-x64.tar.gz`. Confirm its SHA-256 using
+`SHA256SUMS.txt`, extract the entire bundle and run `bundle/audiobridge-client`.
+See the runtime requirements below. ARM64 is a source-build target, not a
+release-validated architecture.
+
+For release bundle installation without a development toolchain, first
+pairing and sound setup, see the [Linux client getting-started guide](../../GETTING_STARTED.md#linux).
 
 ## Requirements
 
@@ -96,7 +107,7 @@ or `gtk3 libpulse` on Arch.
    sound settings. Soft mute keeps the capture stream open but sends silence;
    clicking the main microphone button stops capture completely.
 5. PC media and settings controls use the same permission-aware protocol as
-   Android. The PC server must advertise these controls and grant the client
+   Android and Apple clients. The PC server must advertise these controls and grant the client
    the appropriate permission. Disconnecting or closing the window stops
    playback, capture, and the network session.
 
@@ -175,3 +186,7 @@ The real GTK discovery, storage and native method-channel smoke test also
 passed on Ubuntu/WSLg. The release bundles were checked for missing dynamic
 libraries. Actual Bluetooth hardware, physical audio latency, ARM64, and
 long-duration LAN playback still need target-device testing.
+
+The 0.3.1 published release reports passing all six Linux client/server CI
+jobs; the table above retains the original 0.3.0 port's recorded test counts,
+not fresh execution evidence. See [REVIEW.md](../../REVIEW.md).

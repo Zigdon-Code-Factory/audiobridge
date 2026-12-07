@@ -1,11 +1,17 @@
 # AudioBridge 0.3.1
 
+Released December 4, 2026. See the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)
+and [installation guide](README.md). New receivers can follow the
+[client getting-started guide](GETTING_STARTED.md) for platform-specific setup.
+New senders can follow the [server getting-started guide](SERVER_GETTING_STARTED.md).
+
 ## New in 0.3.1
 
 - **iOS Client:** full native iPhone/iPad Flutter client backed by CoreAudio RemoteIO playback and microphone capture, shared C++ DTLS/Opus/PCM engine (`common/client_*`), manual PC-by-IP discovery, and persistent pairing.
 - **macOS Client:** full native macOS Flutter client (`AudioBridge Client.app`) wired directly to CoreAudio (`DefaultOutput` playback + `HALOutput` + `AudioConverterRef` microphone capture) with the same encrypted streaming, latency telemetry, and desktop controls experience.
 - **macOS Server fixes:** fixed Apple Silicon Opus 1.5.2 NEON builds, CoreAudio callback declarations, and UDP stream port binding in `audiobridge-server`.
 - **Standardized Client & Server naming:** standardized app titles, binaries, bundles, and release artifacts across all platforms (`AudioBridge Client` / `audiobridge-client`, `AudioBridge Server` / `audiobridge-server` / `audiobridge-server.exe`) while keeping bundle identifiers (`com.audiobridge.audiobridge`), pairings, and settings unchanged.
+- **Shared client engine and lifecycle fixes:** Android, iOS and macOS share the native encrypted connection, sample-counted jitter buffer, PCM/Opus playback and mic encoder. Connection-event generations, JNI callback ownership, CoreAudio hardware-rate conversion and iOS interruption/route recovery were hardened during review.
 - **Android build 17** upgrades build 16 using the existing signing identity.
 
 ### Upgrading from 0.3.0 or earlier
@@ -13,6 +19,35 @@
 - **Windows:** upgrading from 0.3.0 or earlier requires a **one-time manual installation** because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close AudioBridge, extract the full Windows ZIP over your existing folder to keep settings and pairings, **delete the obsolete `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any desktop/taskbar shortcuts. Future updates from 0.3.1 onward will use in-app **App updates** as usual.
 - **Android:** 0.3.0 installs can upgrade directly using **App updates** (this release also publishes a compatibility `AudioBridge-Android.apk` asset alongside `AudioBridge-Client-Android.apk`).
 - **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 via **App updates**.
+
+### Downloads and platform support
+
+| Platform | Release asset / installation |
+| --- | --- |
+| Windows x64 server | `AudioBridge-Server-Windows-x64.zip` |
+| Android client | `AudioBridge-Client-Android.apk` (identical compatibility copy: `AudioBridge-Android.apk`) |
+| Linux x64 client / CPU server | `audiobridge-client-<distro>-x64.tar.gz` / `audiobridge-server-<distro>-x64.tar.gz`; `arch`, `debian-12`, `ubuntu-24.04` |
+| Ubuntu 24.04 CUDA server | `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` (manual upgrade) |
+| macOS Apple Silicon client | `AudioBridge-Client-macOS-arm64.zip` (extract the app) |
+| macOS Apple Silicon server | `AudioBridge-Server-macOS-arm64.tar.gz` (extract and launch from Terminal) |
+| iOS/iPadOS client | [Build and sign with Xcode](flutter_app/ios/README.md); no published IPA |
+
+Verify the complete downloads using `SHA256SUMS.txt`. The macOS artifacts
+are locally built, non-notarized Apple Silicon downloads. The macOS server
+is not yet at Windows/Linux parity (fixed Opus capture, no shared DSP,
+permission-aware remote settings or in-app updater). See the
+[macOS server](mac/README.md) and [macOS client](flutter_app/macos/README.md) guides.
+
+### Validation
+
+The published release reports an independent review with no P0/P1/P2 findings,
+passing Windows client/server tests, Android release compilation and unit tests,
+Flutter tests, macOS server/client and iOS simulator builds, and all six Linux
+CI jobs. The CUDA package was built and baseline-tested without a usable GPU.
+These results are release evidence, not fresh physical-device certification.
+Physical iPhone installation/audio, Bluetooth hardware, real Linux GPU
+inference, macOS notarization and sustained LAN quality remain unverified.
+See [validation history](REVIEW.md).
 
 ## AudioBridge 0.3.0
 
@@ -161,7 +196,7 @@ Open **Audio Processing → Model & rendering device** on Windows to select a cl
 - Windows and Android both report version 0.2.1. Android build 7 upgrades build 6
   without uninstalling or clearing app data.
 
-## Highlights
+## Highlights of the 0.2.0 overhaul (historical)
 
 - Redesigned Windows routing, microphone cleanup and recording workflows, compact
   task tabs, clearer readiness/recovery states and persistent recording controls.
@@ -174,19 +209,13 @@ Open **Audio Processing → Model & rendering device** on Windows to select a cl
 - **App updates** on both platforms: verified downloads, retained settings and
   pairings, Windows restart/install and Android's normal system confirmation.
 
-## Installation and compatibility
+For current installation and compatibility requirements, use the 0.3.1
+instructions above and [UPDATING.md](UPDATING.md). The 0.2.x archive and
+executable names are historical; the 0.3.1 Windows rename requires a manual
+upgrade. A calling-app microphone still needs an appropriate virtual audio
+route; the Windows release does not install drivers or alter system defaults.
 
-- **Windows x64:** extract the complete `AudioBridge-Windows-x64.zip` into a
-  user-writable folder and run `audiobridge.exe`. Keep its updater, runtime DLLs
-  and `voice-models` folder together. WebView2 is required.
-- **Android:** install `AudioBridge-Android.apk` over the existing app; no uninstall
-  is needed. Android 0.2.9 build 15 upgrades build 14.
-  This sideload build retains the existing signing identity.
-- **Upgrading Windows from 0.2.6 or earlier** requires one manual ZIP installation because those updaters reject the new model filenames. Close AudioBridge, then extract the entire Windows ZIP over your current application folder to keep your settings and pairings. Android can use its in-app updater.
-- A calling-app microphone still needs a working VB-CABLE or AudioBridge virtual
-  microphone setup. This release does not install drivers or alter Windows defaults.
-
-## Validation limits
+## General validation limits
 
 Automated coverage includes permissions, transport, audio processing, desktop
 browser fixtures, Flutter accessibility/workflows and updater integrity, path

@@ -1,5 +1,12 @@
 # Linux server parity review
 
+This document records the original 0.3.0 port's acceptance baseline and
+execution evidence. AudioBridge 0.3.1 keeps those features and the shared
+Windows/Linux contracts; the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)
+reports passing all six Linux server/client CI jobs. The current release
+includes all three distro CPU bundles and the optional Ubuntu CUDA bundle.
+No new physical-device/GPU certification is implied.
+
 ## Acceptance baseline
 
 The reference is the Windows 0.2.9 server at master commit `9772af7`, not the
@@ -55,10 +62,10 @@ regressions caused by portability changes.
 Debian 12 additionally passed the PipeWire audio-route fixture. All three
 CPU bundles passed executable linkage, installed GUI startup and safe archive
 extraction checks. The CUDA bundle deliberately omits the self-update marker
-so it cannot be replaced with a CPU release. No GitHub release was published
-as part of this work. The new CI workflow is configured to repeat the CPU
-build and runtime checks on the three distro images; it has not yet run on
-GitHub.
+so it cannot be replaced with a CPU release. At that original validation
+point, publication and GitHub CI execution were still pending; both the
+0.3.0 and 0.3.1 releases have since been published. The CI workflows run
+the CPU server and client build/runtime checks on the three distro images.
 
 ## Remaining acceptance limits
 
@@ -73,8 +80,9 @@ GitHub.
 - Linux media control requires an MPRIS-compatible application; Linux
   updater behavior is fixture-tested, not an actual published release
   installation. Package-managed/custom installs update manually.
-- Mobile-specific Android Telecom and iOS session behavior is unchanged,
-  not a desktop server feature.
+- Android Telecom and Apple audio-session/route behavior are receiver-specific
+  features, not Linux server features. The iOS and macOS client ports arrived
+  in 0.3.1; they are independently documented and still require hardware tests.
 
 The core streaming, microphone, CPU DSP, controls and GUI can be packaged and
 used now. Do not label GPU hardware parity or full physical-device

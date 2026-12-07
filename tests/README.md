@@ -1,5 +1,23 @@
 # Regression tests
 
+Current release baseline: **0.3.1** (Android build 17). Tests separate shared
+native logic, platform integration, UI fixtures and physical-device checks.
+See [REVIEW.md](../REVIEW.md) for recorded release results and limitations;
+the commands below are for reproducing them, not a claim that all hardware
+has been tested.
+
+## Test suites at a glance
+
+| Component | Test entry point |
+| --- | --- |
+| Shared native playback, pairing/transport, Windows server and mic IPC | `tests/CMakeLists.txt` (dependency checkouts required for some suites) |
+| Windows server DSP, UI bridge and updater | `windows/CMakeLists.txt` |
+| Shared Flutter UI / client workflows | `flutter test` in `flutter_app/` |
+| Android native installer policy | `:app:testReleaseUnitTest` Gradle task |
+| Linux server | [Linux server verification](../linux/README.md#verification) |
+| Linux receiver | [Linux client verification](../flutter_app/linux/README.md#verification) |
+| iOS and macOS clients | Native host tests plus Apple platform builds and device checks below |
+
 ## In-app updates and releases
 
 From `flutter_app/android`, run `gradlew.bat :app:testReleaseUnitTest` for
@@ -89,9 +107,9 @@ and metadata fan-out, per-client sequence numbers, pause isolation, pending
 pairing while audio continues, slot limits, wrong-key isolation, microphone
 ownership/handoff, individual disconnect/revocation and timeout isolation.
 
-`client_audio_test` and, on Windows, `client_connection_test` cover the phone
+`client_audio_test` and, on Windows, `client_connection_test` cover the native
 apps' shared client code (`common/client_*.h` and `common/client_connection.cpp`),
-which the Android and iOS apps both compile. The audio test is built when the Opus
+which the Android, iOS and macOS apps compile. The audio test is built when the Opus
 checkout at `windows/build/_deps/opus-src` exists (or `-DOPUS_SOURCE_DIR=...`). It
 checks settings parsing, sample-exact PCM playback across differently sized device
 callbacks, reordering and duplicates, mute and volume, the underrun fade,
@@ -100,8 +118,58 @@ connection test pairs the shared client with the production server on ephemeral
 ports and verifies the comparison code, settings, audio, metadata and
 desktop-control delivery, ping, microphone upload, disconnect, wrong-key rejection,
 saved-key reconnect, revocation, server shutdown, and the 5-second timeout when a
-PC stops answering. Neither test opens an audio device; Oboe and RemoteIO still need
-a phone.
+PC stops answering. It also checks cancellation and connection-generation isolation.
+Neither test opens an audio device; Oboe, RemoteIO and CoreAudio still need
+platform-specific validation.
+
+To configure all eight standalone Windows suites (after configuring/building
+the Windows server so its pinned dependency checkouts are available):
+
+```powershell
+cmake -S tests -B windows/build/security-tests-vs -G "Visual Studio 17 2022" -A x64
+cmake --build windows/build/security-tests-vs --config Release
+ctest --test-dir windows/build/security-tests-vs -C Release -N
+ctest --test-dir windows/build/security-tests-vs -C Release --output-on-failure
+```
+
+If using another dependency directory, pass `-DOPUS_SOURCE_DIR=...` and
+`-DMBEDTLS_SOURCE_DIR=...` at configure time. Without them, dependency-based
+tests are skipped; inspect the CTest list rather than assuming that a passing
+single PCM test validates the entire client/server stack.
+
+## Linux and Apple platform verification
+
+Use the full build and virtual-audio instructions in the [Linux server guide](../linux/README.md#verification)
+and [Linux client guide](../flutter_app/linux/README.md#verification). The CI
+workflows build and test the Ubuntu 24.04, Debian 12 and Arch CPU targets.
+PulseAudio/PipeWire fixtures use isolated synthetic audio; GPU performance
+and physical Linux devices need separate tests.
+
+On macOS with Xcode, Flutter and CMake installed, from the repository root:
+
+```bash
+cmake -S mac -B mac/build -DCMAKE_BUILD_TYPE=Release
+cmake --build mac/build --parallel
+cd flutter_app
+flutter pub get
+flutter test
+flutter build macos --release
+flutter build ios --simulator
+```
+
+For a real-device Apple check, use the [iOS](../flutter_app/ios/README.md)
+or [macOS client](../flutter_app/macos/README.md) guide. Exercise first-pair
+code comparison, saved-key reconnect, both PC codecs and all Windows/Linux
+frame settings, independent volume/mute, mic source changes, device-route
+changes, permission transitions, interruptions and disconnect cleanup.
+On iOS test manual IPv4 discovery and local-network denial/recovery plus
+background/foreground transitions. On macOS check default output and mic
+changes, non-48-kHz hardware, Bluetooth and the virtual-loopback server route.
+Test Admin actions against Windows/Linux; the macOS server has no Admin
+settings interface. Apple compilation does not establish real-device audio
+quality or notarization/signing readiness.
+
+## Windows and Android hardware checks
 
 For a manual soak alongside a physical phone, build `lan_stream_probe` and run:
 

@@ -1,18 +1,27 @@
 # AudioBridge - Communication Specification v2.0
 
+Current application release: **0.3.1**. The v2 pairing protocol and v1 binary
+application packet version are independent of the app release version.
+
 ## Overview
-Stream the same system audio from a Windows/Linux/macOS PC to up to eight Android phones over local WiFi. All audio and control traffic is encrypted via independent DTLS sessions. Playback latency depends on capture, buffering, the network and each phone; receivers are not synchronized speakers.
+Stream audio from a Windows/Linux/macOS server to up to eight Android, iOS,
+macOS or Linux clients over a reachable local IPv4 network (Wi-Fi or Ethernet).
+All application audio and control traffic is encrypted via independent DTLS
+sessions. Playback latency depends on capture, buffering, the network and
+each receiver; receivers are not synchronized speakers. Windows/Linux can send
+PCM or Opus; the macOS server currently sends 10 ms Opus from its input device.
 
 ## Architecture
 ```
-[Server] Audio Capture → Opus Encode → DTLS → UDP → [Android] DTLS → Opus Decode → Oboe Playback
+[Server] Audio capture → PCM or Opus → DTLS over UDP → [Client] Jitter queue / decode → Native playback
+[Server] Mic routing / optional DSP ← Opus decode ← DTLS over UDP ← [Client] Mono mic capture / Opus
 ```
 
-## Discovery Protocol (UDP Broadcast, plaintext)
+## Discovery Protocol (UDP broadcast or unicast, plaintext)
 - **Port:** 4011 (discovery), 4012 (audio stream)
 - Discovery is unencrypted — it only reveals server name and MAC on the local network.
 - **Flow:**
-  1. Android app broadcasts `AB_DISCOVER` to `255.255.255.255:4011` every 2 seconds
+  1. Clients send `AB_DISCOVER` to UDP port 4011. Android/Linux/macOS can broadcast; Apple clients and Linux also support explicit IPv4 probes. iOS uses added or recently used server addresses instead of broadcast.
   2. Server responds with `AB_OFFER|<server_name>|<stream_port>|<mac_address>` to sender
   3. Client proceeds to Connection Protocol on port 4012
 
@@ -30,7 +39,7 @@ Only discovery, public pairing material, and accept/reject messages are plaintex
 
 ### Stored keys and reconnects
 - Persisted keys are `v2:<64 hex digits>`. Unversioned legacy keys are ignored because earlier builds sent them in plaintext.
-- Server file: `clientId|clientName|lastConnected(unix)|v2:psk_hex`; client storage remains app-private server history.
+- Server records include `clientId|clientName|lastConnected(unix)|v2:psk_hex`; Windows/Linux append a role (`admin` or `reader`). Client storage remains app-private server history. See [Peer Persistence](#peer-persistence).
 - Known peers prove possession using DTLS; a UUID or matching IP alone grants no access. A wrong/missing key never triggers an unencrypted fallback.
 - A new unauthenticated connection cannot evict a live authenticated client. Reconnect after an abrupt loss may need to wait for the five-second timeout.
 - Legacy `AB_CONNECT` requests are rejected. Plaintext disconnects and binary application packets are discarded.
@@ -40,8 +49,8 @@ Only discovery, public pairing material, and accept/reject messages are plaintex
 ### Multiple receivers
 - Up to eight active or pending connections share one capture/encoder. Pairing or handshaking does not suspend existing streams. Only one new pairing approval is shown at a time; saved-key reconnects can proceed independently.
 - Each endpoint has its own DTLS state, audio sequence counter, pause state, heartbeat, RTT and timeout. Disconnecting, revoking or losing one receiver does not stop the others.
-- Capture source, codec, frame quantum and jitter target are common desktop settings. App volume and mute are local to each phone; pause/resume affects that receiver. Media commands control the shared PC player.
-- The first connected phone owns microphone return. Other phones receive playback but their mic packets are ignored. When the owner disconnects, the next oldest connection becomes eligible and the server resets the microphone decoder. The phone reports eligibility rather than mixing unrelated microphone streams.
+- On Windows/Linux servers, capture source, codec, frame quantum and jitter target are common desktop settings. App volume and mute are local to each client; pause/resume affects that receiver. Only authorized Admin receivers can control the shared PC player.
+- The first connected client owns microphone return. Other clients receive playback but their mic packets are ignored. When the owner disconnects, the next oldest connection becomes eligible and the server resets the microphone decoder. The client reports eligibility rather than mixing unrelated microphone streams. Active local PC microphone passthrough on Windows/Linux replaces that audio.
 - Android applies its system media volume through AAudio. The playback callback applies only the independent app-volume gain, avoiding double attenuation.
 
 ### Packet Format (binary, little-endian)
@@ -71,16 +80,30 @@ Offset  Size   Field
 | Settings | 0x08 | Server→Client | Jitter, frame quantum, codec and QoS |
 | PCM Audio | 0x09 | Server→Client | Raw 16-bit stereo PCM |
 | Session Info | 0x0a | Server→Client | Two bytes: mic eligibility (0/1), active receiver count |
+| Desktop Control / State | 0x0b | Bidirectional | Settings request to server; permission/settings snapshot to client |
+| Desktop Result | 0x0c | Server→Client | Application acknowledgement JSON |
 
 Session Info is encrypted and sent on membership changes and heartbeats. Older clients may ignore it; the server still enforces microphone ownership. Audio sequence numbers advance independently per receiver only for audio packets sent to it.
+
+Desktop state and result packets are supported by Windows and Linux servers;
+macOS does not yet advertise an admin-control interface. See
+[Device permissions](windows/DEVICE_PERMISSIONS.md) for the control schema,
+capability negotiation, role checks and acknowledgement semantics.
 
 ### Audio Parameters
 - **Codec:** Opus or raw signed 16-bit PCM
 - **Sample rate:** 48000 Hz
 - **Channels:** 2 (stereo server→client), 1 (mono client→server mic)
-- **Capture frame size:** 120/240/480/960 samples (2.5/5/10/20 ms). PCM is split into packets of at most 240 stereo frames, keeping each DTLS datagram below the LAN MTU even with a 20 ms capture quantum.
-- **Bitrate:** 128 kbps
+- **Capture frame size:** Windows/Linux: 120/240/480/960 sample frames (2.5/5/10/20 ms); default 120. macOS server: 480 frames (10 ms). PCM is split into packets of at most 240 stereo frames, keeping each DTLS datagram below the LAN MTU even with a 20 ms capture quantum.
+- **Bitrate:** 128 kbps target for stereo Opus; raw PCM is 1,536 kbps before protocol overhead.
 - **Application mode:** OPUS_APPLICATION_RESTRICTED_LOWDELAY
+
+The Windows/Linux settings packet (0x08) communicates the jitter target,
+frame duration, exact sample count, PCM/Opus flag and voice-QoS status. The
+client also accepts older settings payloads. The 2.5 ms frame setting is
+represented as `2` in the duration field. Microphone return is always mono
+Opus; the shared Android/iOS/macOS engine uses 5, 10 or 20 ms mic frames,
+falling back to 10 ms for a 2.5 ms server frame setting.
 
 ### Keepalive
 - Server sends keepalive (type 0x02, no payload) to each receiver every 500ms, including paused receivers
@@ -96,6 +119,10 @@ Payload is a single byte command:
 - `0x11` = media next track
 - `0x12` = media previous track
 - `0x13` = request media info
+
+Legacy PC media actions still require Admin permission on a server that
+supports desktop controls. Current clients disable remote edits/media actions
+when a server does not advertise a fresh permission snapshot.
 
 ## Security (DTLS)
 
@@ -120,64 +147,74 @@ DTLS does **not** protect against:
 - **Connection timeout:** 10 seconds for handshake to complete, then normal 5s keepalive timeout
 
 ### Performance impact
-Encryption introduces no codec lookahead. Actual CPU cost, network latency and underruns must be measured on the target hardware; no microsecond latency guarantee is assumed. Mic packets enter a bounded queue with a nonblocking enqueue from the Oboe callback; a worker performs DTLS sends. DTLS state is serialized with receive and teardown.
+Encryption introduces no codec lookahead. Actual CPU cost, network latency and underruns must be measured on the target hardware; no microsecond latency guarantee is assumed. Mic packets enter a bounded queue for worker-thread DTLS sends rather than blocking the native audio callback. DTLS state is serialized with receive and teardown.
 
 Each AES-GCM DTLS 1.2 application record adds 37 bytes: a 13-byte record header, an 8-byte explicit nonce and a 16-byte authentication tag. A 480-byte PCM payload plus the 16-byte app header therefore occupies 533 UDP payload bytes (561 bytes including IPv4/UDP headers).
 
-## Latency Budget (target <50ms total)
-| Stage | Target |
-|---|---|
-| Audio capture | ~5ms |
-| Opus encode (10ms frame) | ~1ms |
-| DTLS encrypt | <0.01ms |
-| Network (LAN UDP) | ~1ms |
-| DTLS decrypt | <0.01ms |
-| Jitter buffer | ~10-20ms |
-| Opus decode | ~1ms |
-| Oboe playback | ~5-10ms |
-| **Total** | **~23-38ms** |
+## Latency and jitter buffering
 
-## Jitter Buffer (Android)
-- Adaptive: 0-30ms range
-- Start at 10ms (1 frame)
-- Shrink if consistently early, grow if drops detected
-- On underrun: Opus PLC, grow buffer by 1 frame
+The goal is low-latency LAN playback, not a guaranteed sub-50 ms result.
+The receiver's latency display combines network RTT/2, estimated server
+capture, queued audio and native output buffering. It does not directly
+measure acoustic end-to-end delay. Voice-cleanup model delay affects mic
+return separately. Actual device periods, Wi-Fi jitter and hardware routes
+can differ substantially.
+
+- Windows/Linux servers allow a 0–150 ms jitter target (10 ms by default).
+- Android, iOS and macOS share a sample-counted playback/jitter engine in
+  `common/client_*`. It reorders queued decoded frames, drops duplicates,
+  trims accumulated backlog, preserves partial packets across output
+  callbacks, and re-primes after underruns. Empty output fades toward silence.
+- Linux has its own native sample-counted reorder/decoding queue and audio
+  service buffering. It uses the same on-wire settings.
+- Higher jitter targets trade latency for tolerance of delivery bursts. They
+  are queue targets, not hard limits on total latency or guarantees of no drops.
 
 ## Volume Control
-- Server captures at system volume (loopback)
-- Client has independent volume slider (0-100%, applied in native audio callback)
+- Capture level depends on the selected desktop source and audio service.
+- Clients have independent volume (0–100%) and mute in addition to system
+  volume. Android does not apply system volume a second time in its callback.
 
 ## Error Handling
 - Out-of-order packets: play if within jitter buffer window, drop if too old
-- Packet loss: Opus PLC (packet loss concealment) handles gaps
+- Packet loss or an empty receive queue: platform playback logic handles gaps
+  with bounded buffering and silence/fade recovery; audio is not retransmitted.
 - No retransmission (UDP, latency-critical)
 - DTLS handshake failure: log error, disconnect, client can retry
 
 ## Peer Persistence
-- **File:** `approved_peers.txt` (next to server executable)
-- **Format:** `clientId|clientName|lastConnected(unix)|v2:psk_hex`
+- **Windows/macOS file:** `approved_peers.txt` beside the server executable.
+- **Linux file:** `approved_peers.txt` under `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/`.
+- **Windows/Linux format:** `clientId|clientName|lastConnected(unix)|v2:psk_hex|role`; macOS uses the four-field form. Missing/invalid roles default to read only on role-aware servers.
 - **Expiry:** 30-day sliding window from last connection
 - **Legacy format** (no PSK): `clientId|clientName|lastConnected(unix)` — triggers re-pairing for DTLS
 
+Receiver identity and history are stored separately in app-private data; Linux
+uses `audiobridge-client` under XDG data and Apple clients use their Application
+Support directory. Keep these files private and out of distributions.
+
 ## File Structure
 
-### Windows App (`windows/`)
+### Windows Server (`windows/`)
 - C++ GUI app (webview-based)
-- Dependencies: WASAPI, libopus, mbedTLS, webview
+- Dependencies: WASAPI, libopus, mbedTLS, WebView2, ONNX Runtime/DirectML
 - Build: CMake
 
-### Linux App (`linux/`)
+### Linux Server (`linux/`)
 - C++ GUI app (webview-based)
-- Dependencies: PulseAudio, libopus, mbedTLS, webview
+- Dependencies: PulseAudio/PipeWire, libopus, mbedTLS, GTK/WebKitGTK, ONNX Runtime, MPRIS
 - Build: CMake
 
-### macOS App (`mac/`)
+### macOS Server (`mac/`)
 - C++ GUI app (webview-based)
 - Dependencies: CoreAudio, libopus, mbedTLS, webview
 - Build: CMake
 
-### Flutter App (`flutter_app/`)
-- Dart + FFI to native C for Opus decode + Oboe playback
-- DTLS handled in native C++ layer (mbedTLS linked into the NDK build)
-- Platform channels for UDP socket management
-- Dependencies: opus (via FFI), oboe (native Android), mbedTLS (native)
+### Flutter Client (`flutter_app/`)
+- Dart UI/discovery/history plus native method-channel integrations; no Dart
+  FFI audio engine is required.
+- Android: Kotlin/JNI + Oboe; iOS: Swift + RemoteIO/AVAudioSession; macOS:
+  Swift + CoreAudio/AudioConverter. All three use `common/client_*` for the
+  native encrypted connection and playback/mic pipeline.
+- Linux: GTK runner + native PulseAudio/PipeWire engine, common pairing/DTLS.
+- Native dependencies: Opus 1.5.2 and mbedTLS 3.6.2; Oboe 1.9.0 on Android.

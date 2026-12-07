@@ -1,7 +1,9 @@
-# Per-device desktop controls
+# Per-device desktop controls (Windows and Linux)
 
-The local Windows owner chooses **Read only** or **Admin** separately for every
-approved phone under **Paired devices**. Read only is the default for both new
+The local Windows or Linux server owner chooses **Read only** or **Admin**
+separately for every approved receiver under **Devices → Paired devices**.
+Android, iOS, macOS and Linux clients use the same permission-aware controls.
+Read only is the default for both new
 pairings and existing four-field peer records. Missing, unrecognized or differently
 cased role fields are read only. Existing installations therefore lose remote PC
 media control until the desktop owner explicitly grants Admin. This is an
@@ -12,19 +14,21 @@ The fifth field of `approved_peers.txt` is exactly `admin` or `reader`:
 bound to the authenticated ID and stored key, not the phone name, address or
 client-supplied role. Replacing a key resets its role to read only. Reconnects with
 the same key restore the role. Removing a pairing removes its grant. Role writes
-use a flushed temporary file plus atomic Windows replacement; a failed write
+use a temporary file plus atomic replacement on Windows/Linux; a failed write
 restores the previous in-memory role and reports failure to the desktop selector.
 The peer store remains a local owner-controlled file, not a defense against other
-processes running as that same Windows user.
+processes running as that same desktop user. The Windows store is beside the
+server executable; Linux stores it in `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/`.
+macOS server pairings do not have roles.
 
 Readers can listen, adjust their own phone volume/mute/playback, use their own
 microphone/source (subject to existing first-phone ownership), request metadata
 and disconnect. Admin additionally controls PC media playback, capture mode,
 input/output choice, codec, frame duration, jitter target and voice cleanup.
-Under **PC settings → PC microphone passthrough**, an Admin phone can turn the
-selected Windows microphone on or off. The desktop confirms the change and reports
+Under **PC settings → PC microphone passthrough**, an Admin client can turn the
+selected Windows/Linux microphone on or off. The desktop confirms the change and reports
 whether capture is running. If the microphone disconnects, the phone can still
-turn passthrough off. Choose the recording device on Windows.
+turn passthrough off. Choose the recording device locally on the server.
 Only the desktop has a role-edit API. No remote command edits pairings or roles,
 executes arbitrary code, accepts file paths or forwards generic GUI actions.
 
@@ -47,7 +51,8 @@ snapshots at most every 500 ms, including desktop-side changes.
 Audio mutations run on the existing GUI tick, never the receive thread. The DTLS
 mutex is released during application so stopping a capture thread cannot deadlock
 its final network send. PC media actions run on a temporary COM MTA worker and
-return their actual Windows media-session result to the GUI task. Desktop device
+return their actual Windows media-session result to the GUI task. Linux uses
+MPRIS through the session D-Bus instead. Desktop device
 selection failures roll back, and an unavailable/fallback route is never reported
 as successful selection. Voice cleanup availability is reported independently of
 saved preferences; unavailable effects cannot be edited remotely.
@@ -57,10 +62,11 @@ saved preferences; unavailable effects cannot be edited remotely.
 Existing audio, settings (0x08), session-status (0x0a), pause, microphone and
 metadata packets are unchanged. Old clients ignore the added packet types and
 continue streaming; already granted old clients can still use PC media controls.
-Old servers do not publish control snapshots: new phones keep all PC editing and
-PC media controls disabled, with an update/permission explanation. Linux using the
-shared server header compiles with controls unsupported and PC writes fail closed;
-this Windows/Android implementation does not add a Linux owner permission UI.
+Old servers and the current macOS server do not publish control snapshots:
+current clients keep all PC editing and PC media controls disabled, with an
+update/permission explanation. Linux has supported the owner permission UI
+and remote-control contract since 0.3.0. The macOS client is distinct from the
+macOS server and can use Admin control against a capable Windows/Linux server.
 
 Client-to-server packet **0x0b** has exactly 16 payload bytes: four little-endian
 32-bit fields, `requestId`, `settingsRevision`, `command`, `signedValue`.
@@ -73,15 +79,16 @@ retry a mutation. No transport completion is treated as application success.
 | Command | Value |
 | --- | --- |
 | 0 | 0: request a fresh snapshot (also allowed for readers) |
-| 1 | Jitter target, 0?150 ms |
+| 1 | Jitter target, 0–150 ms |
 | 2 | Frame duration: 2 (=2.5 ms), 5, 10 or 20 |
 | 3 | Codec: 0 Opus, 1 raw PCM |
 | 4 | Capture: 0 recording device, 1 system loopback |
-| 5, 6 | Input/output index, 0 default, 1?8 enumerated choices |
+| 5, 6 | Input/output index, 0 default, 1–8 enumerated choices |
 | 7, 9, 12 | Noise suppression, gate, low cut: 0/1 |
-| 8 | Noise strength: 0?100 |
-| 10 | Gate threshold: 10?90 |
-| 11 | Gate hold: 100?1500 ms |
+| 8 | Noise strength: 0–100 |
+| 10 | Gate threshold: 10–90 |
+| 11 | Gate hold: 100–1500 ms |
+| 13 | Enable selected local PC mic: 0 off, 1 on |
 | 16 | PC media: 0x10 play/pause, 0x11 next, 0x12 previous |
 
 Settings writes require the latest nonzero revision, including device-list
@@ -112,7 +119,8 @@ are supplementary; the server remains authoritative for every write.
 ## Validation boundaries
 
 Automated native tests use loopback, isolated test pairings and fake application
-callbacks; Flutter/UI tests use fixtures. They do not establish audible quality,
+callbacks; Flutter/UI tests use fixtures. Linux also has synthetic audio and
+MPRIS integration tests. They do not establish audible quality,
 driver functionality, physical microphone routing, actual PC media behavior,
 Android background-service UX or performance with real phones. No test installs
 an APK or stops the user's running server.

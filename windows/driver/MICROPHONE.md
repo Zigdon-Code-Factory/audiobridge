@@ -3,12 +3,16 @@
 This is the Windows 11 x64 capture-only driver and app-lifetime service. The
 existing `audiobridge_vad` speaker/tap driver is independent and is not required.
 The implementation stays in C++, using the project's existing PortCls/WaveRT
-approach. It does not change Android's encrypted transport.
+approach. It does not change the clients' encrypted transport. The current
+Windows 0.3.1 server executable is `audiobridge-server.exe`; standard release
+archives do not install the capture driver or service. VB-CABLE remains a
+supported alternative for calling apps.
 
 ## Status
 
-The app, service, and unsigned kernel driver compile. The INF passes WDK
-InfVerif `/w`, and Inf2Cat produces the unsigned catalog with no signability
+In the original driver validation, the app, service, and unsigned kernel
+driver compiled. The INF passed WDK InfVerif `/w`, and Inf2Cat produced the
+unsigned catalog with no signability
 errors or warnings. Automated tests exercise the actual pipe session handler
 with a fake driver, including process termination and audio-buffer behavior.
 
@@ -17,15 +21,18 @@ soak passed for 180 seconds / 9,000 packets. The updated prefill/expiry queue
 also passed its regression checks. PowerShell installer/build scripts passed
 syntax checks. SYS and CAT signatures were confirmed as `NotSigned`.
 
-**The driver has not been loaded or validated as a live Windows audio endpoint.**
+**No live Windows audio-endpoint validation is recorded for this driver, including 0.3.1.**
 Kernel-driver signing and the hardware validation below are required before
 calling this a working VB-CABLE replacement. No Secure Boot, test-signing,
 certificate-store, installed-driver, or service changes are made by the build.
 
-## Quick setup on your own PC (test-signed, replaces VB-CABLE)
+## Developer test setup (test-signed prototype)
 
-Windows will not load an unsigned kernel driver. Without a Microsoft attestation
-signature, the driver must be self-signed and loaded in Windows test mode.
+Windows will not load an unsigned kernel driver. Test-signing is for isolated
+driver development, not a supported consumer replacement for VB-CABLE. Prefer
+a Microsoft-signed package for normal use; perform the following development
+steps only on a dedicated, recoverable test system following Windows signing
+requirements.
 
 1. **Turn off Secure Boot.** Back up your BitLocker recovery key
    (`manage-bde -protectors -get C:`), then run
@@ -48,8 +55,9 @@ signature, the driver must be self-signed and loaded in Windows test mode.
    ```powershell
    ./windows/driver/install_microphone.ps1 -TestSigned
    ```
-5. Start AudioBridge. **AudioBridge Microphone** appears under Windows recording
-   devices while the app runs; select it in Discord, Zoom, or other apps. The app
+5. Start `audiobridge-server.exe`. If startup succeeds, **AudioBridge Microphone**
+   appears under Windows recording devices while the app runs; select it in
+   Discord, Zoom, or other apps. The app
    routes phone mic audio to it automatically (the `native_mic=1` setting).
 
 Side effects while test signing is on: Windows shows a "Test Mode" watermark,

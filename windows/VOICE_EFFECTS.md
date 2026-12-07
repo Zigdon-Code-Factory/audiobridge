@@ -1,8 +1,11 @@
-# Phone wireless headset and microphone effects
+# Microphone routing and voice effects (Windows and Linux)
 
-The Windows server filters the returned phone microphone after Opus decoding and
-before either Windows output path. Android does not need an update for this feature.
-PC playback to the phone remains a separate encrypted network stream.
+The Windows and Linux servers can filter the returned client microphone after
+Opus decoding, or process a local PC microphone instead, before delivering it
+to the configured microphone destination. PC playback is a separate encrypted
+network stream. The instructions below cover Windows; on Linux use the built-in
+virtual source and [Linux server routing guide](../linux/README.md). The macOS
+server does not currently include this pipeline.
 
 The native C++ pipeline adapts the audio processing in
 [Open Broadcast](https://github.com/Zigdon-Code-Factory/open-broadcast), reviewed at
@@ -12,7 +15,7 @@ at runtime. Open Broadcast's video effects are not part of this integration.
 
 ## One-cable setup
 
-1. Keep **Mode** on **Loopback**. For **PC to phone**, select the playback device
+1. In **Audio I/O**, keep **Mode** on **Loopback**. For **PC to phone**, select the playback device
    used by Windows, your game, and your calling app (for example Voicemeeter Input).
 2. Connect the phone and enable its microphone. Only the microphone-owning phone
    returns audio when several receivers are connected.
@@ -29,7 +32,7 @@ existing virtual buses; they do not require a separate cable for each direction.
 
 ## Using a PC microphone instead of the phone
 
-Turn on **Use a PC microphone** under Audio routing and choose the microphone.
+Under **Audio I/O**, choose PC microphone passthrough and select the microphone.
 Its audio goes through the same Voice cleanup settings to the microphone
 destination above it (for example CABLE Input), so calling apps keep using
 CABLE Output. Phone microphone audio is ignored while the PC microphone runs.
@@ -58,7 +61,9 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
   - **GarbleRestoreNet v6 (Distilled)** uses a 10 ms model delay and an independent streaming network trained with FastEnhancer-L v5 as its teacher. The same 10.9 MB export runs on CPU and DirectML.
   - **OpenAL Tiny (Preview)** uses a 7.3 MB streaming checkpoint with 10 ms model delay. It was fine-tuned on 2,000 scenes rendered with OpenAL Soft. Select the integrated Radeon to offload the CPU, or use the CPU while gaming.
   - **FastEnhancer-L OpenAL (Fine-tune)** adds a 17 ms model delay. Use the 9800X3D CPU for moving room noise. A discrete DirectML GPU can offload the CPU. The integrated Radeon exceeded its 4.17 ms hop budget in testing.
-  - **OpenAL Tiny (Refined)** adds a 10 ms model delay and supports CPU and DirectML. Its additional recurrent layer learns when to suppress moving sounds and when to preserve speech. Choose the integrated Radeon for offload or the CPU to keep both GPUs available.
+  - **OpenAL Tiny (Refined)** uses a 7.7 MB checkpoint, adds a 10 ms model delay and supports CPU and DirectML. Its additional recurrent layer learns when to suppress moving sounds and when to preserve speech. Choose the integrated Radeon for offload or the CPU to keep both GPUs available.
+  - **DPDFNet8 HR** (CPU, 14.2 MB): 50 ms model delay, heavier 8-block dual-path RNN model for tougher noise and reverb (0% GPU).
+  - **Inworld Realtime** (Discrete GPU · DirectML FP16, 129.4 MB): 53 ms model delay, 58M-parameter FP16 streaming voice isolator with GPU state buffers. Requires the optional `inworld_realtime_fp16.onnx` export (included by packaging only if present).
 
   Measured p95 inference time per hop on a Ryzen 7 9800X3D (two CPU threads) and DirectML GPUs. The 0.2.9 measurements used 1,200 stateful calls per device after 160 warmup calls. Earlier models used 500 calls after 100 warmup calls.
 
@@ -73,33 +78,36 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
   These times cover inference on consecutive hops. In a separate one-minute paced run on the integrated Radeon, refined Tiny met 5,986 of 6,000 deadlines. Inference p95 was 4.09 ms, with one call above 10 ms. Deadline counts include Windows wake-up time. The earlier preview met 11,984 of 12,000 deadlines across two runs. Model delay is the network's fixed audio delay.
 
   On 80 held-out OpenAL scenes, mean speech SI-SDR was 15.18 dB for FastEnhancer-L OpenAL, 10.01 dB for refined Tiny and 9.53 dB for the preview. On the 16 rolling-chair scenes, refined Tiny gained 1.49 dB over the preview. Its output averaged 14.60 dB quieter during the pauses of 73 scenes with measurable microphone noise. On a separate 18-clip call check, the preview averaged 11.92 dB and the refined model averaged 11.15 dB.
-  - **DPDFNet8 HR** (CPU, 14.2 MB): 50 ms model delay, heavier 8-block dual-path RNN model for tougher noise and reverb (0% GPU).
-  - **Inworld Realtime** (Discrete GPU · DirectML FP16, 129.4 MB): 53 ms model delay, 58M-parameter FP16 streaming voice isolator running on your high-performance DirectML GPU (AMD/NVIDIA/Intel) with zero-copy GPU state buffers.
+  These are historical Windows benchmark results, not new measurements of 0.3.1 or Linux provider performance. Linux uses the same model families with CPU or available CUDA/ROCm/MIGraphX execution providers instead of DirectML. See [Linux GPU setup](../linux/README.md#gpu-acceleration).
   Expand **Model & rendering device** to switch models, inspect the comparison table, or pick a specific DirectML GPU (`Auto` prefers the highest-VRAM discrete GPU; integrated GPUs under 4 GB VRAM are flagged as slow, and live inference overload raises an inline warning). The status line also reports live **Mic → post-processed** latency (`Local mic` or `Phone mic` + model lookahead + DSP wall time).
   Strength limits attenuation to 6/10/15/20/30 dB or Max. Lower values retain more room
   sound. Dry audio is delayed to align with the active model before mixing.
 - **Voice gate** uses Silero VAD. Expand **Fine-tune audio & gate** for **Level after cleanup**, detection threshold,
   0.1–1.5 second hold, and an optional 80 Hz Butterworth high-pass filter.
-- **Record** captures up to 10 seconds of returned phone mic audio into memory.
+- **Record sample** captures up to 10 seconds of the active client/PC mic into memory.
   Stop to generate aligned Original/Processed versions. The playback bar provides
   play/pause and seeking. Switching versions preserves position; effect changes
   re-render the processed recording on a separate worker. Playback uses the PC's
   default output (and reaches the phone if that device is being streamed).
 - Closing AudioBridge discards recordings. They are not saved or uploaded.
 
-Settings persist in the existing `audiobridge_settings.txt` beside the executable.
-The audio/network protocol and pairing records are unchanged.
+Settings persist in the existing `audiobridge_settings.txt` beside the Windows
+executable; Linux stores settings under its XDG server data directory.
 
 ## Build and verification
 
-CMake fetches ONNX Runtime 1.23.2 for Windows x64 with an archive checksum. The
-standard-library-only `voice_models.py` fetches pinned DeepFilterNet and Silero
-models and verifies the model bytes before use. Python is needed at build time,
-not at runtime. Keep `onnxruntime.dll` and `voice-models/` beside `audiobridge-server.exe`
-when copying the build. Windows ARM and 32-bit builds are not supported by this
-runtime package. Linux/macOS processing is unchanged.
-Preserve `voice-models/licenses/` (Open Broadcast, DeepFilterNet and Silero notices)
-and `licenses/onnxruntime/` when distributing the build.
+CMake fetches ONNX Runtime DirectML **1.24.4** and DirectML **1.15.4** for
+Windows x64 with archive checksums. The standard-library-only `voice_models.py`
+fetches pinned DeepFilterNet, FastEnhancer, DPDFNet and Silero models/notices
+and verifies model bytes. The v5 and v6 checkpoints are copied from `models/`;
+the OpenAL Tiny and FastEnhancer OpenAL checkpoints are embedded in the Windows
+executable (bundled as model files on Linux). Python is needed at build time,
+not at runtime. Keep `onnxruntime.dll`, `onnxruntime_providers_shared.dll`,
+`DirectML.dll` and the complete `voice-models/` beside `audiobridge-server.exe`.
+Windows ARM and 32-bit builds are not supported by this runtime package.
+Preserve the model notices and `licenses/onnxruntime/`, `licenses/directml/`
+when distributing the build. The Linux CPU/CUDA runtime is ONNX Runtime 1.24.4;
+other supported providers require a compatible external build.
 
 ```powershell
 cmake --build windows/build --config Release --target audiobridge voice_effects_test
@@ -122,7 +130,8 @@ routing, or acoustic echo performance; verify those with your phone and a call.
 
 ## Dependencies and model sources
 
-- ONNX Runtime 1.23.2 (MIT): https://github.com/microsoft/onnxruntime/tree/v1.23.2
+- ONNX Runtime 1.24.4 (MIT): https://github.com/microsoft/onnxruntime/tree/v1.24.4
+- DirectML 1.15.4: https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4
 - DeepFilterNet / torchDF streaming export (MIT/Apache-2.0):
   https://github.com/grazder/DeepFilterNet/tree/408414f2bdb9ed772580558d1c3ec26c5dc002d7
 - FastEnhancer-L 48 kHz streaming export (MIT):

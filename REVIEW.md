@@ -1,3 +1,39 @@
+# Current release validation — 0.3.1 (2026-12-04)
+
+This is a historical engineering record. The current release is 0.3.1 at
+tag `v0.3.1` (merge commit `c60e5a4`); see the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1)
+for associated downloads and validation claims. The updated implementation
+adds the native iOS and macOS clients, fixes the macOS server build and
+CoreAudio capture/render conversion, and standardizes Client/Server names.
+Android is build 17.
+
+- The Android/iOS/macOS native backends share the C++ client connection,
+  jitter-buffer/playback and microphone encoder. Review changes addressed
+  late connection events and Android JNI activity lifetime, AUHAL hardware
+  sample-rate conversion and callback remainders, and iOS route/interruption
+  recovery. The new `client_audio_test` and `client_connection_test` cover
+  the common engine without requiring a physical phone.
+- The release reports an independent review without P0/P1/P2 findings and
+  passing Windows client/server tests, Android release compilation/unit tests,
+  Flutter tests, macOS server/client builds, iOS simulator build and all six
+  Linux CI jobs. This is published release evidence, not a rerun here.
+- Linux 0.3.0 introduced the current server and receiver across Ubuntu 24.04,
+  Debian 12 and Arch. The original synthetic-audio and loopback results are in
+  [Linux parity](linux/PARITY.md) and [Linux receiver validation](flutter_app/linux/README.md#initial-port-validation-2026-12-01-x86-64).
+  A CUDA build was tested without a usable GPU; accelerated inference and
+  physical Bluetooth/Wi-Fi/latency quality still need real-hardware tests.
+- The macOS server still has a smaller feature set than Windows/Linux
+  (fixed 10 ms Opus, default input capture, no shared DSP/admin interface or
+  updater). Apple Silicon artifacts are non-notarized; no device-signed iOS
+  IPA or physical iPhone installation/audio validation was reported.
+- No new signed/live Windows virtual-driver endpoint validation was reported.
+  Treat the October Windows/Pixel results below as observations of those
+  builds, not proof of every current hardware configuration.
+
+For current regression commands, see [tests/README.md](tests/README.md).
+
+---
+
 # Volume and multi-phone streaming — 2026-10-30
 
 - Fixed double volume attenuation: AAudio already applies Android system media volume, including exclusive MMAP playback. The app now applies only its independent slider gain. This corrects the earlier assumption behind applying both gains in the callback; see [AOSP AudioStreamInternalPlay::doSetVolume](https://android.googlesource.com/platform/frameworks/av/+/master/media/libaaudio/src/client/AudioStreamInternalPlay.cpp). The user confirmed that the installed fix is loud enough. The final phone screen showed app volume 59%.
@@ -35,7 +71,7 @@
 - Hardware: compared matching codes, paired successfully, exercised encrypted play control and metadata, and reconnected using the saved key without another approval. The final app streamed 2.5 ms stereo PCM with its microphone enabled. The original 10 ms buffer underrun on Wi-Fi bursts; 20/30 ms also had brief underruns. Saved a 40 ms jitter target. From phone log time 23:16:20 through 23:19:55 (over 3 minutes), received packets rose from 138,000 to 224,000, missing packets and decode errors stayed zero, and underrun counters stayed unchanged (jitter: 8, output: 9). There were no disconnects or device xruns in this interval. Listening quality was not verified because the user could not listen during the test. This is a successful observation window, not a guarantee about future Wi-Fi conditions.
 - Evidence: local build log at `windows/build/pixel-security-soak-40ms.log`. The prior executable backup is `windows/build/secure-release/audiobridge-previous.exe`. Protocol details are in `SPEC.md`.
 
-The historical review below predates these changes. Its mic-encryption, Android decoder-lifecycle, and per-packet DTLS logging findings are resolved; sequence increments are now atomic across server platforms. Other historical audio findings remain outside this change.
+The historical review below predates these changes. Its mic-encryption, Android decoder-lifecycle, and per-packet DTLS logging findings are resolved; sequence increments are now atomic across server platforms. The 0.3.1 CoreAudio capture code also now accumulates converted frames across callbacks (the old macOS remainder-loss finding). Historical Windows capture allocation/copy performance was not remeasured in this documentation update. The line references below refer to the original review's source, not current line numbers.
 
 ---
 

@@ -1,59 +1,113 @@
 # AudioBridge Client (Flutter)
 
-The same Flutter client supports **Android**, **iOS**, **macOS**, and **Linux** desktop.
-- For Arch, Debian, and Ubuntu build instructions, audio routing, and tests, see [Linux client](linux/README.md).
-- For iPhone/iPad build instructions, see [iOS client](ios/README.md).
+The shared Flutter receiver plays PC audio and optionally returns a microphone
+over authenticated DTLS. Current release: **0.3.1**, Android build **17**.
 
-## Android Client
+For installation and first-time setup, start with the
+[getting-started guide](../GETTING_STARTED.md): [Android](../GETTING_STARTED.md#android),
+[iPhone/iPad](../GETTING_STARTED.md#iphone-and-ipad),
+[macOS](../GETTING_STARTED.md#macos), or [Linux](../GETTING_STARTED.md#linux).
+It includes direct downloads, pairing, listening, microphone return and troubleshooting.
 
-Discovers and connects to an AudioBridge Server on the local network, receiving Opus-encoded or PCM audio over UDP and playing it back with ultra-low latency via Oboe (Android), CoreAudio RemoteIO (iOS), CoreAudio DefaultOutput/HALOutput (macOS), or PipeWire/PulseAudio (Linux).
+| Target | Native audio backend | Guide |
+| --- | --- | --- |
+| Android | Oboe + JNI | Below |
+| iOS / iPadOS | RemoteIO + AVAudioSession | [iOS client](ios/README.md) |
+| macOS | CoreAudio DefaultOutput/HALOutput + AudioConverter | [macOS client](macos/README.md) |
+| Linux | PulseAudio / PipeWire (`pipewire-pulse`) | [Linux client](linux/README.md) |
 
-## Requirements
+Windows and web Flutter scaffolding do not supply a native streaming backend.
+The Windows application in the repository's top-level `windows/` directory is
+the server, not this client.
 
-- Flutter 3.29+ (Dart SDK `^3.7.2`) with Android SDK / Xcode (for iOS/macOS)
-- Android NDK (installed via Flutter — `flutter doctor` will verify)
-- Android device or emulator running API 27+ (recommended for low-latency AAudio)
-  - API 21+ is supported but falls back to OpenSL ES with higher latency
+## Android: install and use
 
-## Architecture
+Download `AudioBridge-Client-Android.apk` from the
+[latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest)
+and verify its SHA-256. Install over the previous version with the same signing
+identity to retain pairings/settings. The identical `AudioBridge-Android.apk`
+is provided for compatibility with pre-0.3.1 updaters. Use **App updates** on
+Android for verified future upgrades; see [UPDATING](../UPDATING.md).
 
-```
-UDP Discovery (4011) → AB_CONNECT2 pairing + DTLS (4012) → encrypted Opus/PCM packets
-  common/client_connection.cpp   pairing, DTLS, receive loop, control and mic upload
-  common/client_playback.h       Opus/PCM decode, jitter buffer, real-time render
-  common/client_mic.h            microphone Opus encoding
-  android/app/src/main/cpp/native_audio.cpp   Oboe streams + JNI
-```
+1. Start an AudioBridge server on your LAN, with UDP 4011/4012 accessible.
+2. Scan for servers, choose the server and compare the six-digit code shown
+   on both devices before approving on the server.
+3. Use the app volume slider and mute independently of the phone's system
+   media volume. If playback is quiet, check both controls.
+4. Enable the microphone if wanted, and choose Auto, Phone or Bluetooth.
+   Only the first connected receiver has microphone-return eligibility; if it
+   disconnects the next oldest becomes eligible. The mobile client may start
+   or resume capture on connection, so check its microphone indicator.
+5. Allow microphone permissions for return audio, nearby-device/Bluetooth
+   permissions for headset routing on supported Android versions, and
+   notifications for controls while streaming in the background. Android's
+   microphone foreground service supports recording when you switch apps
+   or lock the screen during a streaming session.
 
-The `common/client_*` code is shared with the iOS app (`ios/native/audiobridge_ios.cpp`
-supplies RemoteIO instead of Oboe), so protocol and jitter-buffer changes apply to both.
-Its host tests are `tests/client_audio_test.cpp` and `tests/client_connection_test.cpp`.
+When using a compatible Bluetooth headset, supported double-tap gestures
+toggle soft mic mute and provide feedback tones. Phone mic mode can retain
+stereo A2DP playback; Bluetooth mic mode uses a headset communication route
+and can reduce playback fidelity. Device/OS support varies. The microphone
+button can stop capture entirely. Android 16+ has special handling for
+AirPods call-route recycling. See the [release history](../RELEASE_NOTES.md).
 
-## Build & Run
+Use **PC settings** and media controls only when the server supports them and
+has granted your device Admin. Read-only still allows receiving audio and
+eligible mic return. See [device permissions](../windows/DEVICE_PERMISSIONS.md).
+
+## Android build requirements
+
+- Flutter 3.29+ (Dart SDK constraint `^3.7.2`); use the current project SDK
+  or the Flutter 3.41.4 CI baseline.
+- Android SDK, NDK, Java/Gradle and CMake as configured by Flutter/Gradle.
+  Run `flutter doctor -v` to check them. The Android `minSdk` is inherited
+  from the Flutter SDK (API 24 with current tooling); API 27+ is recommended
+  for AAudio. Oboe can use OpenSL ES on older devices.
+- Android Gradle config builds `armeabi-v7a`, `arm64-v8a` and `x86_64`.
+
+From `flutter_app/`:
 
 ```bash
-# From the flutter_app/ directory:
 flutter pub get
-flutter run          # debug on connected device
-flutter build apk    # release APK
+flutter run
+flutter build apk --release
 ```
 
-The native C++ code (Opus decoder + Oboe player) is built automatically by the NDK via CMake — no manual steps needed. Oboe and Opus are fetched via CMake FetchContent.
+The APK is at `build/app/outputs/flutter-apk/app-release.apk`. Normal Flutter
+tooling regenerates production plugin registration; do not use `--no-pub`
+after integration test builds. Release signing currently uses the existing
+debug signing identity for sideload upgrades, not a Play Store signing key.
 
-## Native Dependencies
+## Architecture and dependencies
 
-Built automatically from source via `android/app/src/main/cpp/CMakeLists.txt`:
+```text
+Dart UI, discovery and persistent server history
+  -> native method channel
+  -> AB_CONNECT2 pairing + DTLS on UDP 4012
+  -> encrypted Opus/PCM -> jitter queue -> native audio output
+  <- mono microphone capture -> Opus -> same encrypted session
+```
 
-- **Oboe 1.9.0** — low-latency audio output (AAudio on API 27+, OpenSL ES fallback)
-- **Opus 1.5.2** — audio codec (decode + packet loss concealment)
+Android, iOS and macOS share the C++ engine in `../common/`:
 
-## Protocol
+- `client_connection.cpp`: pairing, DTLS, receive loop, controls and mic upload.
+- `client_playback.h` and `client_jitter_buffer.h`: sample-counted jitter
+  buffer, Opus/PCM decode and real-time render across callback sizes.
+- `client_mic.h`: mono Opus microphone encoding.
+- Android's `android/app/src/main/cpp/native_audio.cpp` supplies Oboe streams
+  and JNI; Apple platforms supply the corresponding CoreAudio engine.
+  Linux uses its own native transport/audio integration with the common
+  cryptographic protocol.
 
-See `../SPEC.md` for the full AudioBridge protocol specification.
+The Android native build fetches Oboe 1.9.0, Opus 1.5.2 and mbedTLS 3.6.2
+automatically. Oboe requests low-latency playback and exclusive sharing where
+appropriate, but the OS decides the actual mode; Bluetooth communication
+uses shared mode. Android applies system volume separately from app gain.
 
-## Notes
+Windows/Linux servers control the jitter target (0–150 ms, default 10 ms)
+and frame size. The shared engine tracks actual queued sample frames, bounds
+backlog, re-primes after underruns and fades toward silence when empty.
+Latency figures are estimates, not guaranteed end-to-end measurements.
 
-- Playback volume is controlled via Android system volume
-- The app uses Oboe's exclusive mode for lowest possible latency
-- Jitter buffer adapts between 1-3 frames (10-30ms) based on network conditions
-- Opus PLC (packet loss concealment) fills gaps on packet loss
+See [SPEC.md](../SPEC.md) for protocol details and [tests](../tests/README.md)
+for native, Flutter and real-device regression commands.

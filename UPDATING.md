@@ -1,5 +1,9 @@
 # Updates and release versions
 
+Current release: **0.3.1 / Android build 17**, published December 4, 2026.
+See [downloads and setup](README.md) and the
+[official GitHub release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.1).
+
 ## Using the update buttons
 
 - **Android:** use **App updates** in the top bar, then **Check for updates** and
@@ -18,12 +22,36 @@
   The matching distro archive is verified, staged and swapped while XDG
   settings and pairings remain separate. GPU/custom installs, package-managed
   installations and the Linux Flutter receiver must be upgraded manually.
-- **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, extract the full Windows ZIP over your existing folder to retain settings and pairings, **delete the old `audiobridge.exe`**, launch `audiobridge-server.exe`, and update any pinned shortcuts. Future releases from 0.3.1 onward can use **App updates** as usual.
+- **macOS server/client:** manually replace the executable or app bundle using
+  the matching Apple Silicon download. Preserve the server's adjacent pairing
+  file and client's Application Support data. No macOS in-app updater is implemented.
+- **iOS/iPadOS:** build and reinstall with the same bundle ID and signing team;
+  no published IPA or in-app updater is available. See [iOS build guide](flutter_app/ios/README.md).
+- **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, back up settings and pairings, extract the full Windows ZIP over your existing folder, launch `audiobridge-server.exe`, and update pinned shortcuts. Remove the obsolete `audiobridge.exe` after confirming the upgrade. Future releases from 0.3.1 onward can use **App updates** as usual.
 - **Android 0.3.0** can upgrade to 0.3.1 via **App updates** because 0.3.1 publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
 - **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.3.1 using **App updates**.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
   microphone driver, VB-CABLE, Windows defaults, or another device's permissions.
+
+## Manual downloads and data retention
+
+| App | Current asset / source | Persistent data |
+| --- | --- | --- |
+| Windows server | `AudioBridge-Server-Windows-x64.zip` | `audiobridge_settings.txt`, `approved_peers.txt` next to executable |
+| Android client | `AudioBridge-Client-Android.apk` | Existing application container; install over same signing identity |
+| Linux server | `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` | XDG data `audiobridge-server/` |
+| Linux CUDA server | `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` | Same server XDG data (manual updates only) |
+| Linux client | `audiobridge-client-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` | XDG data `audiobridge-client/` |
+| macOS server | `AudioBridge-Server-macOS-arm64.tar.gz` | `approved_peers.txt` next to executable |
+| macOS client | `AudioBridge-Client-macOS-arm64.zip` | App sandbox/Application Support `AudioBridge` |
+| iOS client | [Signed local build](flutter_app/ios/README.md) | App sandbox/Application Support `AudioBridge` |
+
+Close the app before replacing it and keep the complete bundle together. XDG
+data defaults to `$HOME/.local/share`. Keep backups private: pairing files
+contain credentials. For manual installs, compare the downloaded SHA-256 with
+the release's `SHA256SUMS.txt`. Apple Silicon downloads are not notarized;
+no Intel Mac artifact or iOS IPA is currently published.
 
 ## Verification and recovery
 
@@ -32,6 +60,10 @@ Updates use the latest stable, non-draft release from the fixed public repositor
 accepted. Asset names, bounded size and GitHub's SHA-256 asset digest are checked.
 The digest protects integrity relative to GitHub release metadata; it is not an
 independent publisher signature or protection against a compromised GitHub account.
+
+Starting with 0.3.1 the Android updater selects `AudioBridge-Client-Android.apk`
+and the Windows updater selects `AudioBridge-Server-Windows-x64.zip`. Older
+Android updaters select the compatibility filename until upgraded.
 
 Android additionally checks package name, a strictly increasing Android build
 number, matching release version and the installed APK's signing identity.
@@ -71,29 +103,40 @@ upgrade compatibility. It is not a production-key migration or Play Store
 release. Do not replace that identity without an explicit signing/data-migration
 plan. No signing keys belong in this repository. Windows artifacts are unsigned;
 an initial manual download may trigger SmartScreen.
+Apple releases are locally built/non-notarized; device-signed iOS distribution
+would require its own Apple provisioning and release process.
 
 ## Publishing
 
-1. Update `common/app_version.h`, `windows/CMakeLists.txt`, `linux/CMakeLists.txt`, the visible UI versions,
-   and `flutter_app/pubspec.yaml`; increment the Android build number.
+1. Update `common/app_version.h`, `windows/CMakeLists.txt`, `linux/CMakeLists.txt`,
+   `mac/CMakeLists.txt`, Windows `src/version.rc` and `flutter_app/pubspec.yaml`;
+   check all visible UI/package versions and increment the Android build number.
 2. Build the Windows app and updater together and the Android release APK.
    Build the Linux server and receiver on each supported distro with the
    current source and version (see their README files).
+   Build the [macOS server](mac/README.md) and [client](flutter_app/macos/README.md)
+   on a Mac, and compile the [iOS simulator client](flutter_app/ios/README.md).
    On Windows, use a short checkout/build path for Android's native
    dependencies. Run `flutter build apk --release` with normal pub/tooling
    generation (not `--no-pub` after a test run), so Flutter excludes development
    plugin registrations from the release APK.
-3. Run the host/UI/native regression suites, including `updater_test`.
+3. Run the [host/UI/native regression suites](tests/README.md), including
+   `updater_test`, `client_audio_test` and `client_connection_test`, Android
+   unit tests and the Linux client/server CI matrices.
 4. Run `windows/package-release.ps1` with a fresh output directory. It bundles
    only explicit runtime files, Microsoft runtime DLLs, notices and documentation;
    it never includes pairings or settings.
 5. Validate the ZIP with `updater_test.exe <zip-path>`, tag the tested commit, then
    create a GitHub release with `AudioBridge-Client-Android.apk` (and the 0.3.1
    compatibility copy `AudioBridge-Android.apk`), `AudioBridge-Server-Windows-x64.zip`,
-   the Linux archives and `SHA256SUMS.txt`.
+   the Linux and macOS archives and `SHA256SUMS.txt`.
    Use `audiobridge-server-{arch,debian-12,ubuntu-24.04}-x64.tar.gz` for
    CPU bundles and `audiobridge-client-{arch,debian-12,ubuntu-24.04}-x64.tar.gz`
-   for receivers. Include every published asset in the checksum manifest.
+   for receivers; optional NVIDIA bundle `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz`.
+   On macOS, archive `AudioBridge Client.app` as `AudioBridge-Client-macOS-arm64.zip`
+   and the server binary as `AudioBridge-Server-macOS-arm64.tar.gz`.
+   Extend the packaging script's initial checksum manifest to include every
+   published installable asset, including Linux and macOS downloads.
    GitHub must expose each
    installable asset's `sha256:` digest before the release is published as latest.
 6. For the live Android upgrade test, an internal bootstrap can be built from the
