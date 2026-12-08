@@ -5,7 +5,7 @@ network, and can send a receiver's microphone back to the computer. Audio and
 control traffic use authenticated, encrypted DTLS over UDP. Up to eight
 receivers can listen independently; their playback is not sample-synchronized.
 
-**Current release: [0.3.2](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.2)** (Android build 18).
+**Current release: [0.3.3](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.3)** (Android build 19).
 Download the complete archive for your platform from the
 [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest).
 Check its SHA-256 against the release's `SHA256SUMS.txt` before installation.
@@ -75,7 +75,7 @@ smaller CoreAudio feature set and does not yet have those DSP/admin controls.
   `audiobridge-server.exe` instead of `audiobridge.exe`, and update shortcuts.
   Later updates can use **App updates**.
 - **Android:** **App updates** or install the new APK over the older one.
-  The 0.3.2 release also publishes the identical legacy-named
+  The 0.3.3 release also publishes the identical legacy-named
   `AudioBridge-Android.apk` for older updaters.
 - **Linux server:** official portable CPU bundles support **App updates**;
   GPU/custom bundles, package-managed installs and Linux clients update manually.
@@ -97,7 +97,11 @@ publisher instructions.
   [separate virtual-speaker driver](windows/driver/README.md)
 - [Linux server parity](linux/PARITY.md) and [regression tests](tests/README.md)
 
-The 0.3.2 release rebuild passed 11 Windows native suites, 72 Windows desktop UI
+The 0.3.3 patch fixes PC permission status when Windows/Linux server windows
+are minimized; the fix was tested on a physical Pixel 7 Pro. See the
+[0.3.3 release notes](RELEASE_NOTES.md).
+
+The preceding 0.3.2 release rebuild passed 11 Windows native suites, 72 Windows desktop UI
 scenarios, 75 Flutter tests, 8 Android release unit tests, all seven Linux
 client/server CPU/CUDA jobs, the macOS server and client builds, and the iOS
 simulator build. The macOS packages were compiled on a hosted Intel Mac for

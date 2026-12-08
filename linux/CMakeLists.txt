@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridgeServer VERSION 0.3.2 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 0.3.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -146,6 +146,12 @@ target_link_libraries(audiobridge PRIVATE audiobridge_linux_server_core audiobri
 add_dependencies(audiobridge voice_models)
 
 enable_testing()
+add_executable(gui_tick_timer_test ../tests/gui_tick_timer_test.cpp)
+target_include_directories(gui_tick_timer_test PRIVATE ../common)
+target_compile_options(gui_tick_timer_test PRIVATE -UNDEBUG)
+target_link_libraries(gui_tick_timer_test PRIVATE PkgConfig::GIO Threads::Threads)
+add_test(NAME gui_tick_timer COMMAND gui_tick_timer_test)
+set_tests_properties(gui_tick_timer PROPERTIES TIMEOUT 15)
 add_test(NAME parity_contract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity_audit.py" "${CMAKE_CURRENT_SOURCE_DIR}/..")
 foreach(test server_security peer_control multistream)
     add_executable(${test}_test "../tests/${test}_test.cpp")

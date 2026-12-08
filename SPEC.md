@@ -1,6 +1,6 @@
 # AudioBridge - Communication Specification v2.0
 
-Current application release: **0.3.2**. The v2 pairing protocol and v1 binary
+Current application release: **0.3.3**. The v2 pairing protocol and v1 binary
 application packet version are independent of the app release version.
 
 ## Overview

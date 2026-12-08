@@ -208,7 +208,7 @@ input[type=range]::-webkit-slider-thumb {
 
 <div class="header">
     <span class="title">AudioBridge Server</span>
-    <span class="version">v0.3.2</span>
+    <span class="version">v0.3.3</span>
 </div>
 <div class="sep"></div>
 

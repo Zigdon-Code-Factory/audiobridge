@@ -73,7 +73,13 @@ class DesktopControlState extends ChangeNotifier {
       _freshness = Timer(const Duration(seconds: 3), () {
         supported = false;
         admin = false;
-        _finish('Permission status is stale. Waiting for the desktop.');
+        if (busy) {
+          _finish(
+            'Permission status expired before confirmation. Check current settings before retrying.',
+          );
+        } else {
+          notifyListeners();
+        }
       });
       if (!admin && busy) {
         _finish(
@@ -229,13 +235,13 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
             : 'No selected PC microphone is available.';
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final readiness = [
-      if (settings.isNotEmpty)
+      if (controls.supported)
         settings['captureReady'] == true
             ? 'PC capture is running.'
             : 'PC capture is unavailable. Check the desktop route.',
-      if (settings['outputReady'] == false)
+      if (controls.supported && settings['outputReady'] == false)
         'Phone microphone destination is unavailable. Incoming audio is not reaching that destination; choose a working route on the desktop.',
-      if (settings.isNotEmpty && settings['voiceReady'] != true)
+      if (controls.supported && settings['voiceReady'] != true)
         'Voice cleanup is unavailable on the desktop. Saved preferences are inactive.',
     ];
     Widget select(
@@ -323,7 +329,9 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
               liveRegion: true,
               child: Text(
                 !controls.supported
-                    ? 'Desktop controls unsupported or awaiting a fresh permission snapshot. Update the desktop app; editing and PC media controls stay disabled.'
+                    ? (settings.isEmpty
+                        ? 'Desktop controls unsupported or awaiting a fresh permission snapshot. Update the desktop app; editing and PC media controls stay disabled.'
+                        : 'Permission status is stale. Waiting for the desktop; PC settings and media controls stay disabled until status recovers.')
                     : controls.admin
                     ? 'Admin: PC settings and media controls enabled. Only the desktop owner can change device permissions.'
                     : 'Read only: ask the desktop owner to grant Admin in Paired devices. Listening, phone volume, playback, microphone and disconnect remain available.',

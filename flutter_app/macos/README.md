@@ -1,6 +1,6 @@
 # AudioBridge Client for macOS
 
-AudioBridge 0.3.2 includes a native macOS receiver. It plays encrypted Opus or PCM
+AudioBridge 0.3.3 includes a native macOS receiver. It plays encrypted Opus or PCM
 from an AudioBridge server and returns mono microphone audio. It uses the same
 Flutter client UI as Android, iOS and Linux, with a native CoreAudio backend.
 For sending audio from a Mac, see the separate [macOS server](../../mac/README.md).

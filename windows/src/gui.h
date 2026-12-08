@@ -12,6 +12,7 @@ struct ApprovedPeer;
 class AppUpdater;
 
 #include "webview/webview.h"
+#include "gui_tick_timer.h"
 
 struct ServerStats {
     bool connected = false;
@@ -108,7 +109,7 @@ public:
     using LocalMicCallback = std::function<std::string(const std::string&, bool selectOnly)>;
     void setLocalMicCallback(LocalMicCallback cb) { onLocalMic_ = cb; }
     void setCaptureModeCallback(CaptureModeCallback cb) { onCaptureMode_ = cb; }
-    void setTickCallback(TickCallback cb) { onTick_ = cb; }
+    void setTickCallback(TickCallback cb) { tickTimer_.setCallback(std::move(cb)); }
     void setVoiceChangeCallback(VoiceChangeCallback cb) { onVoiceChange_ = cb; }
     void setVoiceRecordCallback(VoiceRecordCallback cb) { onVoiceRecord_ = cb; }
     void setVoiceClipCallback(VoiceClipCallback cb) { onVoiceClip_ = cb; }
@@ -167,7 +168,7 @@ private:
     DeviceChangeCallback onOutDeviceChange_;
     LocalMicCallback onLocalMic_;
     CaptureModeCallback onCaptureMode_;
-    TickCallback onTick_;
+    GuiTickTimer tickTimer_;
     VoiceChangeCallback onVoiceChange_;
     VoiceRecordCallback onVoiceRecord_;
     VoiceClipCallback onVoiceClip_;

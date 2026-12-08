@@ -104,7 +104,10 @@ bool ServerGui::initialize(const std::string& title) {
 // ---- Run ----
 
 void ServerGui::run() {
-    if (webview_) webview_->run();
+    if (!webview_) return;
+    if (!tickTimer_.start()) fprintf(stderr, "Could not start native server tick timer\n");
+    webview_->run();
+    tickTimer_.stop();
 }
 void ServerGui::runForTest(unsigned milliseconds) {
     if(!webview_)return;
@@ -145,9 +148,10 @@ void ServerGui::setupBindings() {
     webview_->bind("_voiceClip", [this](const std::string& args) -> std::string {
         return onVoiceClip_ ? onVoiceClip_(parseFirstInt(args) != 0) : "null";
     });
-    // _tick: called every 50ms by JS setInterval
+    // The webview can refresh immediately, but server maintenance does not
+    // depend on JavaScript polling (which is throttled in the background).
     webview_->bind("_tick", [this](const std::string& /*args*/) -> std::string {
-        if (onTick_) onTick_();
+        tickTimer_.refresh();
         return buildStateJson();
     });
 

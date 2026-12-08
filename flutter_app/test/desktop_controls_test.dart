@@ -257,11 +257,34 @@ void main() {
   testWidgets('Permissions expire safely and reset on reconnect', (
     tester,
   ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: controls,
+            builder:
+                (_, _) => SingleChildScrollView(
+                  child: DesktopSettingsPanel(controls: controls),
+                ),
+          ),
+        ),
+      ),
+    );
     controls.receiveState(jsonEncode(snapshot(admin: true)));
+    await tester.pump();
+    expect(find.text('PC capture is running.'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
     expect(controls.supported, isFalse);
     expect(controls.canEdit, isFalse);
+    expect(find.textContaining('Permission status is stale'), findsOneWidget);
+    expect(find.textContaining('Update the desktop app'), findsNothing);
+    expect(find.text('PC capture is running.'), findsNothing);
     controls.receiveState(jsonEncode(snapshot(admin: true)));
+    await tester.pump();
+    expect(controls.canEdit, isTrue);
+    expect(controls.message, isEmpty);
+    expect(find.textContaining('Permission status is stale'), findsNothing);
+    expect(find.text('PC capture is running.'), findsOneWidget);
     controls.reset();
     expect(controls.settings, isEmpty);
     expect(controls.canEdit, isFalse);
@@ -269,6 +292,24 @@ void main() {
       '{"version":99,"admin":true,"settings":{"revision":1}}',
     );
     expect(controls.supported, isFalse);
+  });
+
+  testWidgets('A stale snapshot cancels an unconfirmed PC command', (
+    tester,
+  ) async {
+    controls.receiveState(jsonEncode(snapshot(admin: true)));
+    await controls.send(16, 0x10);
+    await tester.pump(const Duration(seconds: 3));
+    expect(controls.canEdit, isFalse);
+    expect(controls.busy, isFalse);
+    expect(controls.mediaMessage, contains('expired before confirmation'));
+    controls.receiveResult('{"request":1,"ok":true}');
+    controls.receiveState(jsonEncode(snapshot(admin: false)));
+    expect(controls.canEdit, isFalse);
+    expect(controls.mediaMessage, contains('expired before confirmation'));
+    controls.receiveState(jsonEncode(snapshot(admin: true)));
+    expect(controls.canEdit, isTrue);
+    controls.reset(notify: false);
   });
 
   testWidgets(

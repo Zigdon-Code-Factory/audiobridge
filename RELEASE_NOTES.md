@@ -1,4 +1,28 @@
-# AudioBridge 0.3.2
+# AudioBridge 0.3.3
+
+A patch release for Windows/Linux desktop controls and all Flutter clients.
+Android build 19 retains the application ID and existing signing identity.
+
+- PC permission snapshots and queued desktop commands now run on the native
+  GUI event loop even when the desktop window is minimized and webview timers
+  are throttled. The three-second permission expiry and Admin enforcement
+  remain unchanged.
+- The client distinguishes a stale permission snapshot from an unsupported
+  server, avoids presenting stale capture status as current, and clears the
+  stale warning when fresh status arrives. Unconfirmed requests remain
+  explicitly marked as unconfirmed.
+- Verified the fix on a physical Pixel 7 Pro: encrypted streaming, Read only
+  and Admin transitions, PC media play/pause, and Antlion PC microphone
+  passthrough off/on. Permission status remained fresh after 5 minutes
+  31 seconds of a minimized Windows server, and microphone changes were
+  confirmed again after the soak.
+
+Upgrade both the server and client for the full fix. Existing pairings and
+settings are retained; no protocol or audio format change is required.
+All standard asset names and the legacy Android APK alias are retained.
+iOS remains source-build only. See [validation history](REVIEW.md).
+
+## AudioBridge 0.3.2
 
 Documentation and packaging patch; the app version is 0.3.2 (Android build
 18). No new audio or protocol features. See [client getting started](GETTING_STARTED.md)

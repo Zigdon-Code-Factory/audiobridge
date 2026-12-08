@@ -4,7 +4,7 @@ This is the Windows 11 x64 capture-only driver and app-lifetime service. The
 existing `audiobridge_vad` speaker/tap driver is independent and is not required.
 The implementation stays in C++, using the project's existing PortCls/WaveRT
 approach. It does not change the clients' encrypted transport. The current
-Windows 0.3.2 server executable is `audiobridge-server.exe`; standard release
+Windows 0.3.3 server executable is `audiobridge-server.exe`; standard release
 archives do not install the capture driver or service. VB-CABLE remains a
 supported alternative for calling apps.
 

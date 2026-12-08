@@ -115,6 +115,8 @@ Failures, missing acknowledgements and permission changes are displayed locally;
 pending editing is disabled. Permission snapshots expire after three seconds
 without a fresh update, disabling PC writes until status recovers. These UI checks
 are supplementary; the server remains authoritative for every write.
+The native desktop event loop sends fresh snapshots approximately every 500 ms,
+including when the desktop window is minimized and webview polling is suspended.
 
 ## Validation boundaries
 

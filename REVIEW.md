@@ -1,3 +1,27 @@
+# Release validation — 0.3.3 (2026-12-07)
+
+The permission-refresh patch moves Windows/Linux server periodic work onto the
+native GUI event loop while retaining synchronous desktop action confirmation.
+The client fails closed on stale permission status and recovers when fresh
+snapshots arrive.
+
+- Native timer regression tests passed on Windows and Linux (WSL), including
+  continued refresh beyond the client's three-second expiration window without
+  webview polling and suppression of reentrant callbacks.
+- The patched 0.3.2 engineering build was installed on a physical Pixel 7 Pro
+  before the version bump. On December 7 it paired via DTLS, streamed audio,
+  enforced Read only, transitioned to Admin, applied PC media play/pause and
+  confirmed Antlion PC microphone off/on with the Windows server minimized.
+  At 331 seconds minimized the controls remained enabled, and additional
+  off/on requests were confirmed by the server. Audio packets continued
+  arriving to the intentional disconnect; no audible quality claim is made.
+- 55 targeted Flutter desktop-control and mobile-workflow tests passed.
+
+This hardware test used the patch source before the release-version change.
+Release build verification is recorded separately below.
+
+---
+
 # Release validation — 0.3.2 (2026-12-07)
 
 0.3.2 is a documentation/version and release-build refresh of 0.3.1, not an

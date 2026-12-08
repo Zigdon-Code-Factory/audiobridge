@@ -1,6 +1,6 @@
 # AudioBridge Linux client
 
-AudioBridge 0.3.2 includes the native Linux receiver introduced in 0.3.0. **This is the
+AudioBridge 0.3.3 includes the native Linux receiver introduced in 0.3.0. **This is the
 client/receiver**, not the separate PC streaming server in the repository's
 top-level `linux/` directory. You can run the receiver on a Linux laptop or
 desktop and receive audio from an AudioBridge PC without an Android device.
