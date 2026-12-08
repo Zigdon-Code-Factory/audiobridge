@@ -101,11 +101,11 @@ The 0.3.3 patch fixes PC permission status when Windows/Linux server windows
 are minimized; the fix was tested on a physical Pixel 7 Pro. See the
 [0.3.3 release notes](RELEASE_NOTES.md).
 
-The preceding 0.3.2 release rebuild passed 11 Windows native suites, 72 Windows desktop UI
-scenarios, 75 Flutter tests, 8 Android release unit tests, all seven Linux
+The 0.3.3 release rebuild passed 12 Windows native suites, 72 Windows desktop UI
+scenarios, 76 Flutter tests, 8 Android release unit tests, all seven Linux
 client/server CPU/CUDA jobs, the macOS server and client builds, and the iOS
 simulator build. The macOS packages were compiled on a hosted Intel Mac for
 Apple Silicon support and their architectures/version metadata were checked.
 Physical Apple-device audio, Bluetooth hardware, real-GPU inference on Linux,
-notarization, and end-to-end latency on real networks remain unverified. See
-[validation history](REVIEW.md) and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.2).
+notarization, and audible quality remain unverified. See
+[validation history](REVIEW.md) and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.3).

@@ -40,6 +40,13 @@ keyboard focus and 320-pixel/200%-text dialog reflow. The desktop fixture harnes
 includes consent, progress, verification failure and bridge failure update states.
 These are not full native installer or hardware audio certification.
 
+The native GUI timer regression (`gui_tick_timer` in both Windows and Linux
+server CTest suites) runs the platform event loop without webview polling for
+longer than the client's three-second permission expiry. It checks that
+periodic maintenance runs on the owning thread, synchronous refresh still
+works, nested callbacks cannot reenter maintenance, and shutdown stops the
+timer. This complements the physical Pixel minimized-window soak.
+
 See `UPDATING.md` for the release packaging and signing constraints.
 
 Windows phone microphone effects have a real-model test in the server build:

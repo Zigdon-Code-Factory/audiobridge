@@ -18,7 +18,25 @@ snapshots arrive.
 - 55 targeted Flutter desktop-control and mobile-workflow tests passed.
 
 This hardware test used the patch source before the release-version change.
-Release build verification is recorded separately below.
+The versioned 0.3.3/build 19 release was rebuilt and checked from commit
+`0364e0cf91ad2ab4f176d9d314c39cabfc296b04`.
+
+| Target | Result |
+| --- | --- |
+| Windows server/updater | 4 server/DSP/updater suites and 8 standalone client/server suites passed; production updater accepted the packaged ZIP (35 allowed files). |
+| Windows desktop UI | 72 visual scenarios plus keyboard, routing, PC mic, pairing/permissions and updater workflows passed. |
+| Android client | 76 Flutter tests and 8 Android release unit tests passed. APK package ID, version 0.3.3/build 19 and certificate match to the digest-verified 0.3.2 APK checked. |
+| Linux server | Ubuntu 24.04, Debian 12 and Arch CPU and Ubuntu CUDA CI jobs passed (9 native suites each, including timer, synthetic audio, GTK server/receiver and package checks). The Inworld model and notice are preserved. |
+| Linux client | Ubuntu 24.04, Debian 12 and Arch CI jobs passed, including Flutter/native tests and virtual audio; Debian PipeWire fixture passed. |
+| macOS server/client | arm64 server and universal client built on hosted Intel macOS; architecture, bundle version/build and client code-signature checks passed. |
+| iOS client | Simulator build and version/build assertions passed; no signed device IPA. |
+
+CI evidence: [Linux servers](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47973897194),
+[Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47973897290),
+and [Apple builds](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/47973897180).
+The final documentation-only commit does not change the tested binaries.
+No new physical Bluetooth, audible quality, GPU inference on physical NVIDIA
+hardware, Apple-device audio or notarization validation is claimed.
 
 ---
 
