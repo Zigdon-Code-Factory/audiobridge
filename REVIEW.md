@@ -1,3 +1,37 @@
+# Release validation — 0.4.1 (2027-01-01)
+
+AudioBridge 0.4.1 is a patch release on 0.4.0 fixing unintended Android
+disconnects on Back navigation (moving the app to the background instead of
+destroying `MainActivity` while connected, connecting, or pairing), bringing
+the existing `MainActivity` task forward on notification taps, and adding
+explicit `[NET]` disconnect-reason logging on Windows, Linux, and macOS
+servers.
+
+- Before cutting 0.4.1, the Android fix (`9a606b9`) was installed on a physical
+  Pixel 11 Pro XL and confirmed by the user to stay connected when swiping Back
+  and only disconnect via **Disconnect** or notification **Stop**.
+- The versioned 0.4.1/build 21 release was rebuilt and checked from commit
+  `dce7ce38d09c49761743077ec89c7158985572be`.
+
+| Target | Result |
+| --- | --- |
+| Windows server/updater | 4 server/DSP/updater suites (`gui_tick_timer`, `updater`, `voice_effects`, `voice_ui`), 10 standalone native CTest suites (including `video_protocol`, `input_protocol`, `peer_control`, `client_connection`), and live GPU `window_stream_test` (55.0 fps, median 5.7 ms, p95 15.6 ms, including video sharing off/on) passed; production updater accepted the packaged ZIP (36 allowed files). |
+| Windows desktop UI | 75 visual scenarios plus keyboard, accessibility, routing, PC mic, video sharing toggle, remote control, pairing/permissions and updater workflows passed with 0 axe-core WCAG 2.1 AA violations. Linux parity audit passed (21 webview bindings, 17 orchestration callbacks). |
+| Android client | 111 Flutter tests (including Android Back backgrounding regression test) and Android `:app:testReleaseUnitTest` passed. APK package ID (`com.audiobridge.audiobridge`), version 0.4.1/build 21, and exact signing certificate SHA-256 match to 0.4.0 verified. |
+| Linux server | Ubuntu 24.04, Debian 12 and Arch CPU and Ubuntu CUDA CI jobs passed (13 native CTest suites each, synthetic audio, GTK server/receiver, and package/SHA-256 checks). The Inworld model and notice are preserved. |
+| Linux client | Ubuntu 24.04, Debian 12 and Arch CI jobs passed, including Flutter tests, native video/transport tests and virtual audio; Debian PipeWire fixture passed. |
+| macOS server/client | arm64 server (with `video_protocol_test`, `input_protocol_test`, `h264_encoder_test`) and universal client built on hosted Intel macOS; architecture, bundle version/build and client code-signature checks passed. |
+| iOS client | Simulator build and version/build assertions passed; no signed device IPA. |
+
+CI evidence: [Linux servers](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549592),
+[Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549587),
+and [Apple builds](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549578).
+The final documentation-only commit does not change the tested binaries.
+No new physical Bluetooth, audible quality, GPU inference on physical NVIDIA
+hardware, physical Apple-device audio/video or notarization validation is claimed.
+
+---
+
 # Release validation — 0.4.0 (2026-12-31)
 
 AudioBridge 0.4.0 adds encrypted window and display video streaming across
