@@ -14,6 +14,26 @@ static void command(Client& client, uint32_t id, uint32_t operation, int32_t val
     assert(client.dtls.send(bytes, 16 + size) == int(16 + size));
 }
 
+#ifdef _WIN32 // Only the Windows server streams windows so far.
+static void videoRequest(Client& client, VideoProtocol::Op op) {
+    uint8_t bytes[16 + VideoProtocol::requestSize] = {1, VideoProtocol::controlType};
+    bytes[14] = uint8_t(VideoProtocol::requestSize);
+    VideoProtocol::Request request;
+    request.op = op;
+    VideoProtocol::encode(request, bytes + 16);
+    assert(client.dtls.send(bytes, sizeof(bytes)) == int(sizeof(bytes)));
+}
+static void mouseInput(Client& client, int32_t x) {
+    uint8_t bytes[16 + InputProtocol::packetSize] = {1, InputProtocol::packetType};
+    bytes[14] = uint8_t(InputProtocol::packetSize);
+    InputProtocol::State state;
+    state.stream = 1;
+    state.x = x;
+    InputProtocol::encode(state, bytes + 16);
+    assert(client.dtls.send(bytes, sizeof(bytes)) == int(sizeof(bytes)));
+}
+#endif
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     TestEnvironment environment;
@@ -46,6 +66,14 @@ int main() {
     std::atomic<int> connected{0};
     server.setCallbacks([&](const std::string&) { ++connected; }, [] {}, [](bool) {}, {},
         [&](const std::string& token, const std::string&, const std::string&) { if (!token.empty()) server.approvePeer(token); });
+#ifdef _WIN32
+    std::atomic<uint64_t> videoSession{0};
+    server.setVideoCallback([&](uint64_t session, const std::string&, const VideoProtocol::Request&) {
+        videoSession = session;
+    });
+    std::atomic<int> mouse{0};
+    server.setInputCallback([&](uint64_t, const std::string&, const InputProtocol::State& state) { mouse = state.x; });
+#endif
     assert(server.initialize("Permission test", 0, 0));
     assert(!server.getApprovedPeers().at("legacy").admin);
     assert(!server.getApprovedPeers().at("invalid-role").admin);
@@ -98,6 +126,26 @@ int main() {
             command(reader, 101, 99, 1);
             assert(reader.packet(RemoteControl::resultType).find("Invalid command") != std::string::npos);
             assert(!server.getApprovedPeers().at("legacy").admin && server.getApprovedPeers().at(id).admin);
+#ifdef _WIN32
+            // Window video: a reader can neither list nor start anything.
+            videoRequest(reader, VideoProtocol::Op::List);
+            assert(reader.packet(VideoProtocol::controlType).find("\"denied\"") != std::string::npos);
+            videoRequest(reader, VideoProtocol::Op::Start);
+            assert(reader.packet(VideoProtocol::controlType).find("\"denied\"") != std::string::npos);
+            assert(videoSession == 0);
+            mouseInput(reader, 5); // ignored; the answer to the next request proves it was processed
+            videoRequest(phone, VideoProtocol::Op::Start);
+            eventually([&] { return videoSession != 0; });
+            command(reader, 102, 99, 1);
+            reader.packet(RemoteControl::resultType);
+            assert(mouse == 0);
+            mouseInput(phone, 7);
+            eventually([&] { return mouse == 7; });
+            const uint8_t fragment[3] = {7, 8, 9};
+            assert(server.sendVideo(videoSession, VideoProtocol::dataType, fragment, 3));
+            assert(phone.packet(VideoProtocol::dataType).substr(16) == std::string("\7\10\11"));
+            assert(!server.sendVideo(videoSession + 1000, VideoProtocol::dataType, fragment, 3));
+#endif
             server.sendControlState("{\"revision\":1,\"jitter\":10}");
             assert(reader.packet(RemoteControl::stateType).find("\"admin\":false") != std::string::npos);
             reader.control(CTRL_DISCONNECT);
@@ -121,6 +169,11 @@ int main() {
         assert(applied == 1);
         assert(phone.packet(RemoteControl::resultType).find("Permission changed") != std::string::npos);
         assert(server.setPeerAdmin(id, false));
+#ifdef _WIN32
+        // A downgrade stops a running video stream at its next packet.
+        const uint8_t fragment = 1;
+        assert(!server.sendVideo(videoSession, VideoProtocol::dataType, &fragment, 1));
+#endif
         server.sendControlState("{\"revision\":1,\"jitter\":10}");
         assert(phone.packet(RemoteControl::stateType).find("\"admin\":false") != std::string::npos);
         phone.control(CTRL_PAUSE);

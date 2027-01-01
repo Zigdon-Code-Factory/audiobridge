@@ -5,11 +5,19 @@ void Network::streamThread() {
         sockaddr_in peer{};
 #ifdef _WIN32
         int addrLen = sizeof(peer);
+        // On Windows a receive that times out may drop the packet that arrives just then, so
+        // the waiting is done here and the receive finds its packet ready.
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(streamSocket_, &readable);
+        timeval wait{0, 100000};
+        const bool ready = select(0, &readable, nullptr, nullptr, &wait) > 0;
 #else
+        const bool ready = true;
         socklen_t addrLen = sizeof(peer);
 #endif
-        int n = static_cast<int>(recvfrom(streamSocket_, reinterpret_cast<char *>(buffer), sizeof(buffer), 0,
-                                          (sockaddr *)&peer, &addrLen));
+        const int n = !ready ? -1 : static_cast<int>(
+            recvfrom(streamSocket_, reinterpret_cast<char *>(buffer), sizeof(buffer), 0, (sockaddr *)&peer, &addrLen));
         auto events = sessions_->poll(n > 0 ? &peer : nullptr, buffer, n > 0 ? size_t(n) : 0);
         for (const auto &event : events) {
             switch (event.kind) {
@@ -28,6 +36,10 @@ void Network::streamThread() {
             case SecureServer::Kind::Disconnected:
 #ifdef _WIN32
                 refreshVoiceQos();
+#endif
+#ifdef _WIN32
+                if (onSessionEnd_)
+                    onSessionEnd_(event.session);
 #endif
                 if (onDisconnect_)
                     onDisconnect_();
@@ -55,6 +67,24 @@ void Network::streamThread() {
             case SecureServer::Kind::MediaInfo:
                 if (onMediaInfoRequest_)
                     onMediaInfoRequest_();
+                break;
+            case SecureServer::Kind::Video:
+#ifdef _WIN32
+                {
+                    VideoProtocol::Request request;
+                    if (onVideoRequest_ && VideoProtocol::decode(event.data.data(), event.data.size(), request))
+                        onVideoRequest_(event.session, event.name, request);
+                }
+#endif
+                break;
+            case SecureServer::Kind::Input:
+#ifdef _WIN32
+                {
+                    InputProtocol::State state;
+                    if (onInput_ && InputProtocol::decode(event.data.data(), event.data.size(), state))
+                        onInput_(event.session, event.name, state);
+                }
+#endif
                 break;
             case SecureServer::Kind::Remote:
 #if defined(_WIN32) || defined(AUDIOBRIDGE_LINUX_SERVER)

@@ -51,6 +51,7 @@ target_link_libraries(native_audio
     mbedcrypto
     mbedx509
     android
+    mediandk
     log
 )
 

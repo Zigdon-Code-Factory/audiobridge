@@ -27,10 +27,13 @@ FetchContent_Declare(mbedtls
   GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(opus mbedtls)
+include(../../../common/openh264.cmake)
+
 # Pass the dependency notices to the runner bundle install (after its clean).
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(AB_OPUS_LICENSE "${opus_SOURCE_DIR}/COPYING" PARENT_SCOPE)
   set(AB_MBEDTLS_LICENSE "${mbedtls_SOURCE_DIR}/LICENSE" PARENT_SCOPE)
+  set(AB_OPENH264_LICENSE "${openh264_SOURCE_DIR}/LICENSE" PARENT_SCOPE)
 endif()
 
 set(COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../common")
@@ -41,7 +44,7 @@ target_compile_options(audiobridge_linux_engine PRIVATE -Wall -Wextra)
 target_include_directories(audiobridge_linux_engine PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${COMMON_DIR}")
 target_link_libraries(audiobridge_linux_engine PRIVATE
-  PkgConfig::PULSE Threads::Threads opus mbedtls mbedx509 mbedcrypto)
+  PkgConfig::PULSE Threads::Threads opus mbedtls mbedx509 mbedcrypto openh264_dec)
 
 # Standalone native tests do not require Flutter/GTK.
 option(AB_LINUX_TESTS "Build Linux client transport tests" OFF)
@@ -55,4 +58,13 @@ if(AB_LINUX_TESTS)
     opus mbedtls mbedx509 mbedcrypto Threads::Threads)
   add_test(NAME linux_client_transport COMMAND linux_client_test)
   set_tests_properties(linux_client_transport PROPERTIES TIMEOUT 30)
+
+  add_executable(video_client_test tests/video_client_test.cpp)
+  target_compile_features(video_client_test PRIVATE cxx_std_17)
+  target_compile_options(video_client_test PRIVATE -Wall -UNDEBUG)
+  target_include_directories(video_client_test PRIVATE "${COMMON_DIR}")
+  target_link_libraries(video_client_test PRIVATE audiobridge_linux_engine
+    opus mbedtls mbedx509 mbedcrypto Threads::Threads)
+  add_test(NAME linux_client_video_input COMMAND video_client_test)
+  set_tests_properties(linux_client_video_input PROPERTIES TIMEOUT 30)
 endif()

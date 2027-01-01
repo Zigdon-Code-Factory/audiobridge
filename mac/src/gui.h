@@ -28,6 +28,9 @@ struct ServerStats {
     double uptimeSeconds = 0.0;
     std::string serverName;
     std::string serverMac;
+    bool windowVideo = false;
+    bool videoSharing = false;
+    bool remoteControl = false;
 };
 
 struct PairRequest {
@@ -42,7 +45,10 @@ public:
     using JitterChangeCallback = std::function<void(int bufferMs)>;
     using PairApproveCallback = std::function<void(const std::string& clientId)>;
     using PairDenyCallback = std::function<void(const std::string& clientId)>;
-    using RevokeCallback = std::function<void(const std::string& clientId)>;
+    using RevokeCallback = std::function<bool(const std::string& clientId)>;
+    using PeerRoleCallback = std::function<bool(const std::string& clientId, bool admin)>;
+    using VideoSharingCallback = std::function<bool(bool allowed)>; // returns whether it was saved
+    using RemoteControlCallback = std::function<bool(bool allowed)>; // returns whether it was saved
     using DeviceChangeCallback = std::function<void(const std::wstring& deviceId)>;
     using TickCallback = std::function<void()>;
 
@@ -63,17 +69,22 @@ public:
     void updateDevices(const std::vector<std::pair<std::wstring, std::wstring>>& devices,
                        const std::wstring& currentId);
     void updateOutDevices(const std::vector<std::pair<std::wstring, std::wstring>>& devices,
-                       const std::wstring& currentId);
+                          const std::wstring& currentId);
 
     // Set callbacks
-    void setJitterChangeCallback(JitterChangeCallback cb) { onJitterChange_ = cb; }
-    void setPairApproveCallback(PairApproveCallback cb) { onPairApprove_ = cb; }
-    void setPairDenyCallback(PairDenyCallback cb) { onPairDeny_ = cb; }
-    void setRevokeCallback(RevokeCallback cb) { onRevoke_ = cb; }
-    void setDeviceChangeCallback(DeviceChangeCallback cb) { onDeviceChange_ = cb; }
-    void setOutDeviceChangeCallback(DeviceChangeCallback cb) { onOutDeviceChange_ = cb; }
-    void setTickCallback(TickCallback cb) { onTick_ = cb; }
+    void setJitterChangeCallback(JitterChangeCallback cb) { onJitterChange_ = std::move(cb); }
+    void setPairApproveCallback(PairApproveCallback cb) { onPairApprove_ = std::move(cb); }
+    void setPairDenyCallback(PairDenyCallback cb) { onPairDeny_ = std::move(cb); }
+    void setRevokeCallback(RevokeCallback cb) { onRevoke_ = std::move(cb); }
+    void setPeerRoleCallback(PeerRoleCallback cb) { onPeerRole_ = std::move(cb); }
+    void setVideoSharingCallback(VideoSharingCallback cb) { onVideoSharing_ = std::move(cb); }
+    void setRemoteControlCallback(RemoteControlCallback cb) { onRemoteControl_ = std::move(cb); }
+    void setDeviceChangeCallback(DeviceChangeCallback cb) { onDeviceChange_ = std::move(cb); }
+    void setOutDeviceChangeCallback(DeviceChangeCallback cb) { onOutDeviceChange_ = std::move(cb); }
+    void setTickCallback(TickCallback cb) { onTick_ = std::move(cb); }
+
     int getJitterBufferMs() const { return jitterBufferMs_; }
+    void setJitterBufferMs(int ms) { jitterBufferMs_ = ms; }
 
 private:
     void setupBindings();
@@ -92,6 +103,7 @@ private:
     ServerStats stats_;
     std::vector<std::pair<std::string, std::string>> approvedPeers_;  // id, name
     std::vector<int64_t> peerTimestamps_;
+    std::vector<bool> peerAdmins_;
     PairRequest pairRequest_;
     std::vector<std::string> logMessages_;
     static constexpr int MAX_LOG_MESSAGES = 50;
@@ -110,6 +122,9 @@ private:
     PairApproveCallback onPairApprove_;
     PairDenyCallback onPairDeny_;
     RevokeCallback onRevoke_;
+    PeerRoleCallback onPeerRole_;
+    VideoSharingCallback onVideoSharing_;
+    RemoteControlCallback onRemoteControl_;
     DeviceChangeCallback onDeviceChange_;
     DeviceChangeCallback onOutDeviceChange_;
     TickCallback onTick_;

@@ -1,4 +1,43 @@
-# AudioBridge 0.3.3
+# AudioBridge 0.4.0
+
+A major feature release adding low-latency **window and display video streaming**,
+a top-level **Video sharing** toggle on the server, and optional **remote mouse
+and game controller input** alongside existing encrypted audio streaming.
+Android build 20 retains the application ID and existing signing identity.
+
+## New in 0.4.0
+
+- **Window and display video streaming:** stream any PC window or display over
+  the existing encrypted DTLS session while audio continues uninterrupted.
+  - **Windows server:** Windows Graphics Capture + D3D11 scaling + hardware/Media
+    Foundation H.264 encoding (up to two simultaneous Admin viewers).
+  - **Linux server:** X11/XComposite/XRandR capture + OpenH264 encoding with EWMH
+    **Keep in view** support.
+  - **macOS server:** ScreenCaptureKit + VideoToolbox hardware H.264 encoding,
+    plus Admin/Read-only device permissions.
+  - **Clients (Android, iOS, macOS, Linux):** native H.264 decoding, XOR parity
+    packet recovery, adaptive bitrate, per-server quality and frame-rate presets
+    (30/60/90/120 fps up to the display's refresh rate), **Keep in view**, live
+    latency readout, pinch-to-zoom, and quick window switching.
+- **Easy-off Video sharing toggle:** a top-level **Video sharing** switch in the
+  main server window (Windows, Linux, macOS) immediately stops active video
+  streams, pauses remote input, blocks window listing and capture, and persists
+  across restarts.
+- **Remote mouse and game controller input:** gated separately by **Devices →
+  Allow remote control** (off by default) and active video sharing.
+  - Touchpad/mouse control inside the watched window on mobile and desktop
+    clients (Windows SendInput, Linux XTest, macOS CoreGraphics).
+  - Virtual Xbox 360 game controller support from USB/Bluetooth gamepads
+    connected to Android, iOS, macOS, or Linux clients (Windows ViGEmBus driver,
+    Linux `/dev/uinput`).
+
+Upgrade both the server and client to use window video streaming and remote
+input. Existing pairings and settings are retained; new and existing pairings
+remain **Read only** until granted **Admin** on the server. All standard asset
+names and the legacy Android APK alias are retained. iOS remains source-build
+only. See [validation history](REVIEW.md).
+
+## AudioBridge 0.3.3
 
 A patch release for Windows/Linux desktop controls and all Flutter clients.
 Android build 19 retains the application ID and existing signing identity.

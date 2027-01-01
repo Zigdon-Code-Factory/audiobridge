@@ -96,6 +96,20 @@ public:
         onMediaInfoRequest_ = onMediaInfoRequest;
     }
 
+    // Window video; set before initialize(). Requests arrive on the receive thread, already
+    // limited to Admin clients, and must not block it.
+    using VideoRequestCallback = std::function<void(uint64_t session, const std::string& clientName,
+                                                    const VideoProtocol::Request& request)>;
+    void setVideoCallback(VideoRequestCallback callback) { onVideoRequest_ = std::move(callback); }
+    // Mouse and controller input from Admin clients; the same rules as for video requests.
+    using InputCallback = std::function<void(uint64_t session, const std::string& clientName,
+                                             const InputProtocol::State& state)>;
+    void setInputCallback(InputCallback callback) { onInput_ = std::move(callback); }
+    void setSessionEndCallback(std::function<void(uint64_t session)> callback) { onSessionEnd_ = std::move(callback); }
+    bool sendVideo(uint64_t session, uint8_t type, const uint8_t* data, size_t length) {
+        return sessions_ && sessions_->sendVideo(session, type, data, length);
+    }
+
     // Call from any thread to approve/reject a pending peer
     void approvePeer(const std::string& clientId);
     void rejectPeer(const std::string& clientId);
@@ -174,6 +188,9 @@ private:
     PairRequestCallback onPairRequest_;
     MediaCommandCallback onMediaCommand_;
     MediaInfoRequestCallback onMediaInfoRequest_;
+    VideoRequestCallback onVideoRequest_;
+    InputCallback onInput_;
+    std::function<void(uint64_t session)> onSessionEnd_;
     std::map<std::string, ApprovedPeer> approvedPeers_;
     mutable std::mutex peersMutex_;
     std::mutex controlsMutex_;

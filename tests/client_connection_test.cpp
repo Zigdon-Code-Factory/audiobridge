@@ -17,10 +17,11 @@
 
 using Clock = std::chrono::steady_clock;
 
-template <class Predicate> static void eventually(Predicate predicate, int seconds = 3) {
+template <class Predicate> static void eventually(Predicate predicate, int seconds = 3, int line = __builtin_LINE()) {
     const auto deadline = Clock::now() + std::chrono::seconds(seconds);
     while (!predicate() && Clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!predicate()) std::fprintf(stderr, "The wait at line %d timed out\n", line);
     assert(predicate());
 }
 
@@ -166,8 +167,8 @@ int main() {
     uint8_t mic[abclient::HEADER_SIZE + 1];
     abclient::writeHeader(mic, abclient::PACKET_MIC_AUDIO, 0, 0, 1);
     mic[abclient::HEADER_SIZE] = 42;
-    client.enqueueMic(mic, sizeof(mic));
     eventually([&] {
+        client.enqueueMic(mic, sizeof(mic)); // may drop a packet instead of waiting for its lock
         std::lock_guard<std::mutex> lock(serverMutex);
         return !micPayloads.empty() && micPayloads.front() == std::string(1, char(42));
     });

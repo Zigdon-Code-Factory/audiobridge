@@ -16,10 +16,15 @@ import android.os.Looper
 import android.provider.Settings
 import android.content.pm.PackageManager
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
 import kotlin.math.pow
 
 class MainActivity : FlutterActivity() {
@@ -33,6 +38,21 @@ class MainActivity : FlutterActivity() {
     private var volumeReceiverRegistered = false
     private var appUpdater: AppUpdater? = null
     private var instanceChannel: MethodChannel? = null
+    // The Flutter texture showing a PC window while the viewer is open.
+    private var videoTexture: TextureRegistry.SurfaceProducer? = null
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private val gamepad by lazy {
+        GamepadInput(this,
+            onState = { on, b, lt, rt, lx, ly, rx, ry -> nativeGamepad(on, b, lt, rt, lx, ly, rx, ry) },
+            onDevice = { name -> instanceChannel?.invokeMethod("onGamepad", name) })
+    }
+    private val inputTick = object : Runnable {
+        override fun run() {
+            nativeInputTick()
+            mainHandler.postDelayed(this, 25)
+        }
+    }
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -91,6 +111,14 @@ class MainActivity : FlutterActivity() {
     private external fun nativeDisconnectGen(generation: Long)
     private external fun nativeSendControl(cmd: Int)
     private external fun nativeSendDesktopControl(request: Int, revision: Int, command: Int, value: Int): Boolean
+    private external fun nativeSendVideoRequest(op: Int, quality: Int, fps: Int, keep: Int, kind: Int, source: Long, stream: Long): Boolean
+    private external fun nativeStopVideo()
+    private external fun nativeMouse(kind: Int, a: Int, b: Int)
+    private external fun nativeGamepad(connected: Boolean, buttons: Int, leftTrigger: Int, rightTrigger: Int,
+                                       leftX: Int, leftY: Int, rightX: Int, rightY: Int)
+    private external fun nativeInputTick()
+    private external fun nativeVideoStats(): DoubleArray
+    private external fun nativeSetVideoSurface(surface: Surface?, width: Int, height: Int)
     private external fun nativeSendKeepalive()
     private external fun nativeSendPing()
     private external fun nativeGetRtt(): Double
@@ -298,6 +326,69 @@ class MainActivity : FlutterActivity() {
         try { unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
         try { contentResolver.unregisterContentObserver(volumeObserver) } catch (_: Exception) {}
         volumeReceiverRegistered = false
+    }
+
+    /** The fastest refresh of the screen at its current resolution. */
+    @Suppress("DEPRECATION")
+    private fun fastestDisplayMode() = windowManager.defaultDisplay.let { screen ->
+        screen.supportedModes.filter {
+            it.physicalWidth == screen.mode.physicalWidth && it.physicalHeight == screen.mode.physicalHeight
+        }.maxByOrNull { it.refreshRate }
+    }
+
+    /** Phones drop to 60 Hz when nothing is touched, which would discard faster video. */
+    private fun setVideoFps(fps: Int) {
+        val mode = if (fps > 60) fastestDisplayMode()?.modeId ?: 0 else 0
+        if (window.attributes.preferredDisplayModeId != mode)
+            window.attributes = window.attributes.apply { preferredDisplayModeId = mode }
+    }
+
+    private fun openVideoTexture(engine: FlutterEngine): Long {
+        closeVideoTexture()
+        val texture = engine.renderer.createSurfaceProducer()
+        texture.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
+            // Android may take the surface away while the app is in the background.
+            override fun onSurfaceCleanup() = nativeSetVideoSurface(null, 0, 0)
+            override fun onSurfaceAvailable() {
+                if (videoTexture === texture && videoWidth > 0) {
+                    nativeSetVideoSurface(texture.surface, videoWidth, videoHeight)
+                }
+            }
+        })
+        videoTexture = texture
+        gamepad.watch(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        return texture.id()
+    }
+
+    /** The game controller belongs to the PC only while a PC window is watched and may be controlled. */
+    private fun setVideoInput(on: Boolean) {
+        mainHandler.removeCallbacks(inputTick)
+        if (on) mainHandler.post(inputTick)
+        gamepad.setForwarding(on)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent) = gamepad.key(event) || super.dispatchKeyEvent(event)
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        gamepad.motion(event) || super.dispatchGenericMotionEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) gamepad.release()
+    }
+
+    private fun closeVideoTexture() {
+        val texture = videoTexture ?: return
+        videoTexture = null
+        setVideoInput(false)
+        gamepad.watch(false)
+        setVideoFps(0)
+        videoWidth = 0
+        videoHeight = 0
+        nativeStopVideo()
+        nativeSetVideoSurface(null, 0, 0) // Returns after the decoder has let go of it.
+        texture.release()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -593,6 +684,60 @@ class MainActivity : FlutterActivity() {
                         result.success(nativeSendDesktopControl(request, revision, command, value))
                     }
                 }
+                "videoOpen" -> result.success(openVideoTexture(flutterEngine))
+                "videoClose" -> {
+                    closeVideoTexture()
+                    result.success(null)
+                }
+                "videoSurface" -> {
+                    val texture = videoTexture
+                    val width = call.argument<Int>("width") ?: 0
+                    val height = call.argument<Int>("height") ?: 0
+                    if (texture == null || width <= 0 || height <= 0) {
+                        result.success(false)
+                    } else {
+                        videoWidth = width
+                        videoHeight = height
+                        // Detach first: resizing replaces the surface the decoder draws on.
+                        nativeSetVideoSurface(null, 0, 0)
+                        texture.setSize(width, height)
+                        nativeSetVideoSurface(texture.surface, width, height)
+                        result.success(true)
+                    }
+                }
+                "videoMaxFps" -> result.success(fastestDisplayMode()?.refreshRate?.toInt() ?: 60)
+                "videoFps" -> {
+                    setVideoFps(call.argument<Int>("fps") ?: 0)
+                    result.success(null)
+                }
+                "videoInput" -> {
+                    setVideoInput(videoTexture != null && call.argument<Boolean>("on") == true)
+                    result.success(null)
+                }
+                "videoMouse" -> {
+                    nativeMouse(call.argument<Int>("kind") ?: -1, call.argument<Int>("a") ?: 0, call.argument<Int>("b") ?: 0)
+                    result.success(null)
+                }
+                "videoStats" -> {
+                    val stats = nativeVideoStats()
+                    result.success(mapOf(
+                        "rendered" to stats[0].toLong(),
+                        "bytes" to stats[1].toLong(),
+                        "recoveries" to stats[2].toInt(),
+                        "hostMs" to stats[3],
+                        "decodeMs" to stats[4],
+                        "idleMs" to stats[5],
+                        "rttMs" to stats[6]
+                    ))
+                }
+                "videoRequest" -> result.success(nativeSendVideoRequest(
+                    call.argument<Int>("op") ?: -1,
+                    call.argument<Int>("quality") ?: 0,
+                    call.argument<Int>("fps") ?: 0,
+                    call.argument<Int>("keep") ?: 0,
+                    call.argument<Int>("kind") ?: 0,
+                    call.argument<Number>("source")?.toLong() ?: 0L,
+                    call.argument<Number>("stream")?.toLong() ?: 0L))
                 "sendKeepalive" -> {
                     nativeSendKeepalive()
                     result.success(null)
@@ -631,6 +776,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        closeVideoTexture()
         nativeUnregisterActivity()
         recordingSeq.incrementAndGet()
         appUpdater?.close()

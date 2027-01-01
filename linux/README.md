@@ -1,7 +1,7 @@
 # AudioBridge Linux streaming server
 
 The top-level `linux/` application is the PC **sender/server**, not the
-[Flutter receiver](../flutter_app/linux/README.md). In 0.3.3 it uses the shared
+[Flutter receiver](../flutter_app/linux/README.md). In 0.4.0 it uses the shared
 Windows desktop controls and voice-processing pipeline with native Linux audio
 and desktop services. A Linux PC can stream to Android, iOS, macOS or Linux receivers
 that support the AudioBridge v2 protocol.
@@ -30,9 +30,9 @@ Install any missing runtime libraries:
 
 | Distribution | Packages |
 | --- | --- |
-| Ubuntu 24.04 | `libgtk-3-0t64 libwebkit2gtk-4.1-0 libpulse0 libcurl4t64 libarchive13t64 libjson-glib-1.0-0 ca-certificates` |
-| Debian 12 | `libgtk-3-0 libwebkit2gtk-4.1-0 libpulse0 libcurl4 libarchive13 libjson-glib-1.0-0 ca-certificates` |
-| Arch | `gtk3 webkit2gtk-4.1 libpulse curl libarchive json-glib ca-certificates` |
+| Ubuntu 24.04 | `libgtk-3-0t64 libwebkit2gtk-4.1-0 libpulse0 libcurl4t64 libarchive13t64 libjson-glib-1.0-0 libx11-6 libxcomposite1 libxrandr2 libxfixes3 libxext6 libxtst6 ca-certificates` |
+| Debian 12 | `libgtk-3-0 libwebkit2gtk-4.1-0 libpulse0 libcurl4 libarchive13 libjson-glib-1.0-0 libx11-6 libxcomposite1 libxrandr2 libxfixes3 libxext6 libxtst6 ca-certificates` |
+| Arch | `gtk3 webkit2gtk-4.1 libpulse curl libarchive json-glib libx11 libxcomposite libxrandr libxfixes libxext libxtst ca-certificates` |
 
 Arch is a rolling release; rebuild if its system libraries change. Linux
 archives are distro-specific because glibc and other library ABIs differ.
@@ -65,10 +65,32 @@ archives are distro-specific because glibc and other library ABIs differ.
    processed audio. Live measurements distinguish missing routes, DSP errors,
    timing and overload.
 7. In **Devices**, manage paired receivers and grant **Admin** only to devices
-   you trust to change PC settings and control PC media. Read-only receivers
-   can stream without gaining control. Media metadata and transport controls
-   use the Linux MPRIS session interface; an MPRIS-capable media player is
-   required.
+   you trust to change PC settings, control PC media, and watch PC windows or
+   displays. Read-only receivers can stream audio without gaining control.
+   Media metadata and transport controls use the Linux MPRIS session interface;
+   an MPRIS-capable media player is required.
+8. **Window/display video streaming and remote control**: Admin receivers can
+   stream individual X11 windows or full displays (encoded with the bundled
+   OpenH264 H.264 encoder, no external codec dependencies), keep a watched
+   window on top or moved to another monitor, and—when **Allow remote control**
+   is switched on in **Devices**—use the mouse (via XTest) and connect a
+   virtual Xbox 360 game controller (via Linux `/dev/uinput`).
+   - Log in to an X11 session. In a Wayland session only windows of programs
+     running through XWayland can be watched; displays are not offered and the
+     mouse cannot be controlled.
+   - Virtual controllers require write access to `/dev/uinput`. Load the module
+     (`sudo modprobe uinput`) and give whoever is logged in at the desktop
+     access to it:
+
+     ```bash
+     echo 'KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"' \
+       | sudo tee /etc/udev/rules.d/60-uinput.rules
+     sudo udevadm control --reload && sudo udevadm trigger /dev/uinput
+     ```
+
+     Avoid adding yourself to the `input` group for this: that lets every
+     program you run read the keyboard. If `/dev/uinput` is unavailable,
+     AudioBridge tells the client.
 
 Bluetooth device profiles are managed by the desktop audio service rather than
 AudioBridge itself. The network uses DSCP EF as the Linux QoS counterpart to
@@ -86,14 +108,16 @@ Debian / Ubuntu:
 sudo apt update
 sudo apt install build-essential cmake ninja-build pkg-config git python3 \
   libpulse-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev \
-  libarchive-dev libjson-glib-dev
+  libarchive-dev libjson-glib-dev libx11-dev libxcomposite-dev \
+  libxrandr-dev libxfixes-dev libxext-dev libxtst-dev
 ```
 
 Arch:
 
 ```bash
 sudo pacman -Syu --needed base-devel cmake ninja pkgconf git python \
-  libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib
+  libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib \
+  libx11 libxcomposite libxrandr libxfixes libxext libxtst
 ```
 
 ```bash
@@ -102,11 +126,18 @@ cmake --build linux/build --parallel
 ./linux/build/audiobridge-server
 ```
 
-The build fetches Opus 1.5.2, mbedTLS 3.6.2, webview 0.12.0 and the
-SHA-256-pinned ONNX Runtime 1.24.4 CPU library. It uses the same pinned voice
+The build fetches Opus 1.5.2, mbedTLS 3.6.2, webview 0.12.0, Cisco OpenH264
+2.7.0 (compiled statically) and the SHA-256-pinned ONNX Runtime
+1.24.4 CPU library. It uses the same pinned voice
 models and notices as Windows, including the two OpenAL Tiny checkpoints,
 FastEnhancer OpenAL, v5 and GarbleRestoreNet. The default bundled runtime is
 x64; other architectures require a compatible external ONNX Runtime.
+
+Install `nasm` before configuring on x64: OpenH264 then uses its assembly code
+and encodes window video several times faster. Without it the build still works.
+OpenH264 is BSD-licensed, but H.264 itself is covered by patents. Cisco pays the
+patent fees only for the binaries that Cisco distributes, not for copies built
+from source, such as this one.
 
 ### GPU acceleration
 

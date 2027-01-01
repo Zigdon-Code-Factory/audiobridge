@@ -32,6 +32,20 @@ turn passthrough off. Choose the recording device locally on the server.
 Only the desktop has a role-edit API. No remote command edits pairings or roles,
 executes arbitrary code, accepts file paths or forwards generic GUI actions.
 
+An Admin client on Android, iOS, macOS or Linux can also **watch any window or
+display** of the server, see all window titles, and restore or raise a window while the
+desktop **Video sharing** switch in the main server window is on. Switching **Video sharing**
+off stops active streams immediately, blocks window listing and capture, pauses remote input,
+and saves the setting on the PC. Grant Admin only to devices that may see everything on the PC.
+Requests and every video packet are checked against the current role and switch state, so
+revoking Admin or turning video sharing off ends the picture.
+
+Watching never includes control. The separate desktop switch **Allow remote control**,
+off by default and saved on the PC, lets every Admin client use the mouse in the window it
+is watching and connect a virtual controller. An Admin client that watches a whole
+display, or the AudioBridge window itself, can then click anything there, including these
+permissions, so treat it as handing over the mouse. No remote command changes the switch.
+
 ## Application and authorization
 
 Commands are accepted only inside an authenticated active DTLS session. Both old

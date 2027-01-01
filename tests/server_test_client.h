@@ -2,6 +2,7 @@
 #include "network.h"
 #include "secure_pairing.h"
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <thread>
 #include <filesystem>
@@ -12,11 +13,14 @@
 #endif
 using Clock = std::chrono::steady_clock;
 
-template <class Predicate> void eventually(Predicate predicate) {
+// Reports which wait of the test gave up.
+template <class Predicate> void eventually(Predicate predicate, int line = __builtin_LINE()) {
     const auto deadline = Clock::now() + std::chrono::seconds(3);
     while (!predicate() && Clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    assert(predicate());
+    if (predicate()) return;
+    std::fprintf(stderr, "gave up waiting at line %d\n", line);
+    assert(false && "condition not met in time");
 }
 
 // Test state is isolated from the real Linux server's XDG pairing store.

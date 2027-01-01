@@ -21,9 +21,13 @@ class DesktopControlState extends ChangeNotifier {
   Timer? _freshness;
   bool get busy => _pending != null;
   bool get canEdit => supported && admin && !busy;
+
+  /// Some PCs take media commands but not changes to their settings.
+  bool get settingsEditable => settings['settingsEditable'] != false;
+  bool get canChangeSettings => canEdit && settingsEditable;
   static const localMicCommand = 13;
   bool get canSetLocalMic =>
-      canEdit &&
+      canChangeSettings &&
       settings['localMicEnabled'] is bool &&
       (settings['localMicEnabled'] == true ||
           settings['localMicAvailable'] == true);
@@ -131,6 +135,7 @@ class DesktopControlState extends ChangeNotifier {
 
   Future<void> send(int command, int value) async {
     if (!canEdit || (!fields.containsKey(command) && command != 16)) return;
+    if (command != 16 && !settingsEditable) return;
     if (command == localMicCommand &&
         (!canSetLocalMic || (value != 0 && value != 1))) {
       return;
@@ -290,7 +295,7 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
                   )
                   .toList(),
           onChanged:
-              controls.canEdit &&
+              controls.canChangeSettings &&
                       (command < 7 || settings['voiceReady'] == true)
                   ? (value) {
                     if (value != null) controls.send(command, value);
@@ -332,6 +337,8 @@ class _DesktopSettingsPanelState extends State<DesktopSettingsPanel> {
                     ? (settings.isEmpty
                         ? 'Desktop controls unsupported or awaiting a fresh permission snapshot. Update the desktop app; editing and PC media controls stay disabled.'
                         : 'Permission status is stale. Waiting for the desktop; PC settings and media controls stay disabled until status recovers.')
+                    : controls.admin && !controls.settingsEditable
+                    ? 'Admin: media controls enabled. The settings of this PC can only be changed on the PC itself.'
                     : controls.admin
                     ? 'Admin: PC settings and media controls enabled. Only the desktop owner can change device permissions.'
                     : 'Read only: ask the desktop owner to grant Admin in Paired devices. Listening, phone volume, playback, microphone and disconnect remain available.',

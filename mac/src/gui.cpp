@@ -7,21 +7,10 @@
 #include <algorithm>
 #include <cstdlib>
 
-#ifdef _WIN32
-#include <Windows.h>
-#endif
-
 // ---- Helpers ----
 
 std::string ServerGui::wideToUtf8(const std::wstring& ws) {
     if (ws.empty()) return "";
-#ifdef _WIN32
-    int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(len, 0);
-    WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), &s[0], len, nullptr, nullptr);
-    return s;
-#else
-    // Linux: wstring is UTF-32, convert via simple loop
     std::string s;
     s.reserve(ws.size() * 4);
     for (wchar_t wc : ws) {
@@ -42,7 +31,6 @@ std::string ServerGui::wideToUtf8(const std::wstring& ws) {
         }
     }
     return s;
-#endif
 }
 
 std::string ServerGui::escapeJson(const std::string& s) {
@@ -68,9 +56,7 @@ std::string ServerGui::escapeJson(const std::string& s) {
     return out;
 }
 
-// Parse first integer from JSON array like "[15]"
 static int parseFirstInt(const std::string& args) {
-    // Find first digit or minus
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] == '-' || (args[i] >= '0' && args[i] <= '9')) {
             return std::atoi(args.c_str() + i);
@@ -79,7 +65,6 @@ static int parseFirstInt(const std::string& args) {
     return 0;
 }
 
-// Parse first string from JSON array like '["value"]'
 static std::string parseFirstString(const std::string& args) {
     auto start = args.find('"');
     if (start == std::string::npos) return "";
@@ -120,7 +105,7 @@ bool ServerGui::initialize(const std::string& title) {
     }
 
     webview_->set_title("AudioBridge Server -- " + title);
-    webview_->set_size(720, 900, WEBVIEW_HINT_NONE);
+    webview_->set_size(760, 920, WEBVIEW_HINT_NONE);
 
     setupBindings();
     webview_->set_html(gui_html::HTML_CONTENT);
@@ -137,13 +122,11 @@ void ServerGui::run() {
 // ---- Bindings ----
 
 void ServerGui::setupBindings() {
-    // _tick: called every 50ms by JS setInterval
     webview_->bind("_tick", [this](const std::string& /*args*/) -> std::string {
         if (onTick_) onTick_();
         return buildStateJson();
     });
 
-    // _setJitter: user moved jitter slider
     webview_->bind("_setJitter", [this](const std::string& args) -> std::string {
         int ms = parseFirstInt(args);
         if (ms < 0) ms = 0;
@@ -153,7 +136,6 @@ void ServerGui::setupBindings() {
         return "{}";
     });
 
-    // _approvePair: user clicked Approve
     webview_->bind("_approvePair", [this](const std::string& args) -> std::string {
         std::string clientId = parseFirstString(args);
         if (!clientId.empty() && onPairApprove_) {
@@ -163,7 +145,6 @@ void ServerGui::setupBindings() {
         return "{}";
     });
 
-    // _denyPair: user clicked Deny
     webview_->bind("_denyPair", [this](const std::string& args) -> std::string {
         std::string clientId = parseFirstString(args);
         if (!clientId.empty() && onPairDeny_) {
@@ -173,23 +154,38 @@ void ServerGui::setupBindings() {
         return "{}";
     });
 
-    // _revokePeer: user clicked revoke on a paired device
     webview_->bind("_revokePeer", [this](const std::string& args) -> std::string {
         std::string clientId = parseFirstString(args);
-        if (!clientId.empty() && onRevoke_) {
-            onRevoke_(clientId);
-        }
-        return "{}";
+        const bool applied = !clientId.empty() && onRevoke_ && onRevoke_(clientId);
+        return applied ? "{\"applied\":true}" : "{\"applied\":false}";
     });
 
-    // _selectDevice: user changed input device dropdown
+    webview_->bind("_setPeerRole", [this](const std::string& args) -> std::string {
+        const auto input = parseFirstString(args);
+        if (input.size() < 3 || (input[0] != '0' && input[0] != '1') || input[1] != ':')
+            return "{\"applied\":false}";
+        const bool ok = onPeerRole_ && onPeerRole_(input.substr(2), input[0] == '1');
+        return ok ? "{\"applied\":true}" : "{\"applied\":false}";
+    });
+
+    webview_->bind("_setVideoSharing", [this](const std::string& args) -> std::string {
+        const int v = parseFirstInt(args);
+        if (!onVideoSharing_ || (v != 0 && v != 1)) return "{\"applied\":false}";
+        return onVideoSharing_(v != 0) ? "{\"applied\":true}" : "{\"applied\":false}";
+    });
+
+    webview_->bind("_setRemoteControl", [this](const std::string& args) -> std::string {
+        if (!onRemoteControl_) return "{\"applied\":false}";
+        return onRemoteControl_(parseFirstInt(args) != 0) ? "{\"applied\":true}" : "{\"applied\":false}";
+    });
+
     webview_->bind("_selectDevice", [this](const std::string& args) -> std::string {
         int index = parseFirstInt(args);
         std::wstring deviceId;
         {
             std::lock_guard<std::mutex> lock(dataMutex_);
             if (index == 0) {
-                deviceId = L"";  // default device
+                deviceId = L"";
             } else if (index - 1 < (int)audioDevices_.size()) {
                 deviceId = audioDevices_[index - 1].id;
             }
@@ -198,7 +194,6 @@ void ServerGui::setupBindings() {
         return "{}";
     });
 
-    // _selectOutDevice: user changed output device dropdown
     webview_->bind("_selectOutDevice", [this](const std::string& args) -> std::string {
         int index = parseFirstInt(args);
         std::wstring deviceId;
@@ -218,7 +213,6 @@ void ServerGui::setupBindings() {
 // ---- State JSON Builder ----
 
 int ServerGui::getCurrentDeviceIndex() const {
-    // Must be called with dataMutex_ held
     if (currentDeviceId_.empty()) return 0;
     for (size_t i = 0; i < audioDevices_.size(); i++) {
         if (audioDevices_[i].id == currentDeviceId_) return (int)(i + 1);
@@ -227,7 +221,6 @@ int ServerGui::getCurrentDeviceIndex() const {
 }
 
 int ServerGui::getCurrentOutDeviceIndex() const {
-    // Must be called with dataMutex_ held
     if (currentOutDeviceId_.empty()) return 0;
     for (size_t i = 0; i < outAudioDevices_.size(); i++) {
         if (outAudioDevices_[i].id == currentOutDeviceId_) return (int)(i + 1);
@@ -235,10 +228,9 @@ int ServerGui::getCurrentOutDeviceIndex() const {
     return 0;
 }
 
-// Safe float-to-string that always uses '.' and handles nan/inf
 static std::string jsonFloat(double v) {
-    if (v != v) return "0";           // nan
-    if (v > 1e308 || v < -1e308) return "0"; // inf
+    if (v != v) return "0";
+    if (v > 1e308 || v < -1e308) return "0";
     char buf[64];
     snprintf(buf, sizeof(buf), "%.6g", v);
     return buf;
@@ -264,6 +256,9 @@ std::string ServerGui::buildStateJson() {
     s += "\"uptimeSeconds\":" + jsonFloat(stats_.uptimeSeconds) + ",";
     s += "\"serverName\":\"" + escapeJson(stats_.serverName) + "\",";
     s += "\"serverMac\":\"" + escapeJson(stats_.serverMac) + "\",";
+    s += "\"windowVideo\":" + std::string(stats_.windowVideo ? "true" : "false") + ",";
+    s += "\"videoSharing\":" + std::string(stats_.videoSharing ? "true" : "false") + ",";
+    s += "\"remoteControl\":" + std::string(stats_.remoteControl ? "true" : "false") + ",";
 
     // Pair request
     s += "\"pairRequest\":{";
@@ -278,9 +273,11 @@ std::string ServerGui::buildStateJson() {
     for (size_t i = 0; i < approvedPeers_.size(); i++) {
         if (i > 0) s += ",";
         int64_t ts = (i < peerTimestamps_.size()) ? peerTimestamps_[i] : 0;
+        bool isAdmin = (i < peerAdmins_.size()) ? peerAdmins_[i] : false;
         s += "{\"id\":\"" + escapeJson(approvedPeers_[i].first) + "\",";
         s += "\"name\":\"" + escapeJson(approvedPeers_[i].second) + "\",";
-        s += "\"lastConnected\":" + std::to_string(ts) + "}";
+        s += "\"lastConnected\":" + std::to_string(ts) + ",";
+        s += "\"role\":\"" + std::string(isAdmin ? "admin" : "reader") + "\"}";
     }
     s += "],";
 
@@ -292,7 +289,7 @@ std::string ServerGui::buildStateJson() {
     }
     s += "],";
 
-    // Device lists - always include
+    // Device lists
     bool devChanged = devicesChanged_;
     if (devicesChanged_) devicesChanged_ = false;
     s += "\"devicesChanged\":" + std::string(devChanged ? "true" : "false") + ",";
@@ -328,9 +325,11 @@ void ServerGui::updateApprovedPeers(const std::map<std::string, ApprovedPeer>& p
     std::lock_guard<std::mutex> lock(dataMutex_);
     approvedPeers_.clear();
     peerTimestamps_.clear();
+    peerAdmins_.clear();
     for (const auto& [id, peer] : peers) {
         approvedPeers_.push_back({peer.clientId, peer.clientName});
         peerTimestamps_.push_back(peer.lastConnected);
+        peerAdmins_.push_back(peer.admin);
     }
 }
 
@@ -339,12 +338,10 @@ void ServerGui::showPairRequest(const std::string& clientId, const std::string& 
         std::lock_guard<std::mutex> lock(dataMutex_);
         pairRequest_ = {clientId, name, code, true};
     }
-    // Push immediately via dispatch for responsiveness
     if (webview_) {
-        // Use JSON-encoded strings with double quotes for safe JS embedding
         webview_->dispatch([this, clientId, name, code] {
             webview_->eval("showPairRequest(\"" + escapeJson(clientId) +
-                          "\",\"" + escapeJson(name) + "\",\"" + escapeJson(code) + "\")");
+                           "\",\"" + escapeJson(name) + "\",\"" + escapeJson(code) + "\")");
         });
     }
 }
@@ -358,11 +355,7 @@ void ServerGui::addLogMessage(const std::string& msg) {
     std::lock_guard<std::mutex> lock(dataMutex_);
     time_t now = std::time(nullptr);
     struct tm t;
-#ifdef _WIN32
-    localtime_s(&t, &now);
-#else
     localtime_r(&now, &t);
-#endif
     char timeBuf[16];
     snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
     logMessages_.push_back(std::string(timeBuf) + "  " + msg);
@@ -383,7 +376,7 @@ void ServerGui::updateDevices(const std::vector<std::pair<std::wstring, std::wst
 }
 
 void ServerGui::updateOutDevices(const std::vector<std::pair<std::wstring, std::wstring>>& devices,
-                               const std::wstring& currentId) {
+                                 const std::wstring& currentId) {
     std::lock_guard<std::mutex> lock(dataMutex_);
     outAudioDevices_.clear();
     for (const auto& [id, name] : devices) {

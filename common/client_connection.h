@@ -15,6 +15,8 @@
 
 #include "client_protocol.h"
 #include "dtls_session.h"
+#include "video_protocol.h"
+#include "input_protocol.h"
 
 namespace abclient {
 
@@ -27,7 +29,7 @@ public:
         virtual ~Host() = default;
         // Events for Dart, with the same names on both platforms: onPairPending,
         // onDisconnected, onSessionInfo, onDesktopState, onDesktopResult, onMediaInfo,
-        // onFrameSizeUpdate, onSettingsUpdate, onStreamConfig.
+        // onFrameSizeUpdate, onSettingsUpdate, onStreamConfig, onVideoState.
         virtual void onEvent(const char* method, const char* data) = 0;
         // Generation-tagged variant so UI bridges can drop events queued on the main
         // thread after a newer connect/disconnect has already advanced the generation.
@@ -38,6 +40,8 @@ public:
         virtual void onAudioPacket(const uint8_t* packet, int length) = 0;
         // PACKET_SETTINGS, before the matching onEvent calls.
         virtual void onStreamSettings(const StreamSettings& settings) = 0;
+        // A window-video fragment (video_protocol.h), on the receive thread.
+        virtual void onVideoFragment(const uint8_t* /*data*/, size_t /*length*/) {}
         enum class Worker { Receive, MicSend };
         // First call on each worker thread, e.g. to raise its priority.
         virtual void onWorkerThreadStart(Worker) {}
@@ -81,6 +85,9 @@ public:
 
     void sendControl(uint8_t command);
     bool sendDesktopControl(uint32_t request, uint32_t revision, uint32_t command, int32_t value);
+    bool sendVideoRequest(const VideoProtocol::Request& request);
+    // Sends the sender's next packet; it is repeated later if this one is lost.
+    bool sendInput(InputProtocol::Sender& input);
     void sendKeepalive();
     void sendPing();
 

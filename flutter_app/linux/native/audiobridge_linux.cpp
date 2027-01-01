@@ -23,8 +23,11 @@
 #include <unistd.h>
 
 #include "dtls_session.h"
+#include "input_protocol.h"
 #include "secure_pairing.h"
 #include "playback_frame.h"
+#include "video_protocol.h"
+#include "video_decoder_linux.h"
 
 namespace {
 using namespace std::chrono_literals;
@@ -36,6 +39,7 @@ constexpr uint8_t PACKET_AUDIO = 0x01, PACKET_KEEPALIVE = 0x02,
     PACKET_AUDIO_PCM = 0x09, CTRL_DISCONNECT = 0x03;
 std::atomic<int> g_frameSizeMs{2};
 std::atomic<ab_event_handler> eventHandler{nullptr};
+std::atomic<ab_video_frame_ready_handler> videoFrameReadyHandler{nullptr};
 
 #define LOGI(...) do { std::fprintf(stderr, __VA_ARGS__); std::fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) LOGI(__VA_ARGS__)
@@ -44,6 +48,7 @@ void emitEvent(const char* method, const char* data) {
     if (auto handler = eventHandler.load()) handler(method, data);
 }
 void setJitterBufferMs(int ms);
+void onVideoFragment(const uint8_t* data, size_t len);
 
 #include "connection.inc"
 
@@ -179,7 +184,36 @@ private:
 };
 PlaybackQueue playback;
 ConnectionManager connection;
+std::mutex inputMutex;
+InputProtocol::Sender inputSender;
+LinuxVideoDecoder videoDecoder({
+    [](uint32_t stream) {
+        VideoProtocol::Request request;
+        request.op = VideoProtocol::Op::Keyframe;
+        request.stream = stream;
+        connection.sendVideoRequest(request);
+    },
+    [](uint32_t stream) {
+        VideoProtocol::Request request;
+        request.op = VideoProtocol::Op::Stop;
+        request.stream = stream;
+        connection.sendVideoRequest(request);
+    },
+    [](const std::string& json) { emitEvent("onVideoFormat", json.c_str()); },
+    []() {
+        if (auto handler = videoFrameReadyHandler.load()) handler();
+    },
+});
+// Ensure receive and decoder threads unwind in order on process teardown.
+struct TeardownGuard {
+    ~TeardownGuard() {
+        videoDecoder.end();
+        connection.disconnect();
+        videoDecoder.shutdown();
+    }
+} teardownGuard;
 void setJitterBufferMs(int ms) { playback.setTarget(ms); }
+void onVideoFragment(const uint8_t* data, size_t len) { videoDecoder.feed(data, len); }
 
 class AudioEngine {
 public:
@@ -627,6 +661,7 @@ char* ab_mic_device_name() { return strdup(audio.micName().c_str()); }
 void ab_prepare_connect() { connection.prepareConnect(); }
 void ab_cancel_connect() { connection.cancelConnect(); }
 char* ab_connect(const char* ip, int32_t port, const char* name, const char* id, const char* psk) {
+    ab_stop_video();
     connection.disconnectPrevious();
     audio.shutdown();
     playback.setTarget(10);
@@ -635,6 +670,7 @@ char* ab_connect(const char* ip, int32_t port, const char* name, const char* id,
 }
 void ab_free_string(char* value) { free(value); }
 void ab_disconnect() {
+    ab_stop_video();
     connection.disconnect();
     audio.shutdown();
 }
@@ -647,3 +683,87 @@ void ab_send_ping() { connection.sendPing(); }
 double ab_get_rtt() { return connection.getRtt(); }
 bool ab_is_connected() { return connection.isConnected(); }
 bool ab_is_dtls_active() { return connection.isDtlsActive(); }
+
+void ab_set_video_frame_ready_handler(ab_video_frame_ready_handler handler) {
+    videoFrameReadyHandler = handler;
+}
+bool ab_video_copy_frame(const uint8_t** buffer, uint32_t* width, uint32_t* height) {
+    return videoDecoder.copyLatestFrame(buffer, width, height);
+}
+bool ab_send_video_request(int32_t op, int32_t quality, int32_t fps, int32_t keep,
+                           int32_t kind, uint32_t source, uint32_t stream) {
+    if (op < 0 || op > 255 || quality < 0 || quality > 255 || fps < 0 || fps > 255 ||
+        keep < 0 || keep > 255 || kind < 0 || kind > 255)
+        return false;
+    using namespace VideoProtocol;
+    uint8_t wire[requestSize]{};
+    wire[0] = static_cast<uint8_t>(op);
+    wire[1] = static_cast<uint8_t>(quality);
+    wire[2] = static_cast<uint8_t>(kind);
+    wire[3] = static_cast<uint8_t>(fps);
+    wire[12] = static_cast<uint8_t>(keep);
+    put32(wire + 4, source);
+    put32(wire + 8, stream);
+    Request request;
+    if (!decode(wire, sizeof(wire), request)) return false;
+    if (request.op == Op::Start) {
+        {
+            std::lock_guard<std::mutex> lock(inputMutex);
+            if (inputSender.stream() != request.stream) inputSender.begin(request.stream);
+        }
+        videoDecoder.begin(request.stream);
+    }
+    if (request.op == Op::Stop) {
+        {
+            std::lock_guard<std::mutex> lock(inputMutex);
+            inputSender.begin(0);
+        }
+        videoDecoder.end();
+    }
+    return connection.sendVideoRequest(request);
+}
+void ab_stop_video() {
+    {
+        std::lock_guard<std::mutex> lock(inputMutex);
+        inputSender.begin(0);
+    }
+    VideoProtocol::Request request;
+    request.op = VideoProtocol::Op::Stop;
+    request.stream = videoDecoder.end();
+    if (request.stream) connection.sendVideoRequest(request);
+}
+void ab_video_mouse(int32_t kind, int32_t a, int32_t b) {
+    std::lock_guard<std::mutex> lock(inputMutex);
+    if (!inputSender.stream()) return;
+    if (kind == 0) inputSender.move(a, b);
+    else if (kind == 1) inputSender.scroll(a, b);
+    else if (kind == 2 && a >= 0 && a < static_cast<int32_t>(InputProtocol::buttonCount))
+        inputSender.button(InputProtocol::Button(a), b != 0);
+    else return;
+    connection.sendInput(inputSender);
+}
+void ab_video_gamepad(bool connected, uint16_t buttons, uint8_t left_trigger,
+                      uint8_t right_trigger, int16_t left_x, int16_t left_y,
+                      int16_t right_x, int16_t right_y) {
+    InputProtocol::Pad pad;
+    pad.buttons = buttons;
+    pad.leftTrigger = left_trigger;
+    pad.rightTrigger = right_trigger;
+    pad.leftX = left_x;
+    pad.leftY = left_y;
+    pad.rightX = right_x;
+    pad.rightY = right_y;
+    std::lock_guard<std::mutex> lock(inputMutex);
+    inputSender.pad(connected, pad);
+    if (inputSender.stream()) connection.sendInput(inputSender);
+}
+void ab_input_tick() {
+    std::lock_guard<std::mutex> lock(inputMutex);
+    if (inputSender.due(InputProtocol::Sender::Clock::now()))
+        connection.sendInput(inputSender);
+}
+ab_video_stats ab_get_video_stats() {
+    const auto s = videoDecoder.stats();
+    return {s.rendered, s.bytes, s.recoveries, s.hostMs, s.decodeMs, s.idleMs,
+            connection.getRtt()};
+}

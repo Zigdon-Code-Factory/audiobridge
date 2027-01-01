@@ -4,7 +4,7 @@ Run **AudioBridge Server** on the computer whose sound you want to share.
 Run **AudioBridge Client** on the phone, tablet or desktop that will listen.
 The server can also accept an eligible client's microphone for calls.
 
-This guide covers the **0.3.3** server release on all three supported server
+This guide covers the **0.4.0** server release on all three supported server
 platforms. Download only the archive that matches your sending computer:
 
 - [Windows](#windows)
@@ -40,7 +40,7 @@ those devices or on a Mac/Linux computer, use the
 **Requirements:** Windows 10/11 x64 and Microsoft Edge WebView2 Runtime.
 Windows on ARM/32-bit Windows are not supported by the published build.
 
-1. Download [AudioBridge-Server-Windows-x64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/AudioBridge-Server-Windows-x64.zip).
+1. Download [AudioBridge-Server-Windows-x64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/AudioBridge-Server-Windows-x64.zip).
 2. In File Explorer, right-click the verified ZIP and choose **Extract All**.
    Extract it into a folder you own, such as `Documents\AudioBridgeServer`.
    Keep `audiobridge-server.exe`, `audiobridge-updater.exe`, DLLs,
@@ -82,12 +82,12 @@ with `pipewire-pulse`). The release includes distro-specific CPU builds.
 
    | Distribution | Download |
    | --- | --- |
-   | Ubuntu 24.04 x64 | [audiobridge-server-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/audiobridge-server-ubuntu-24.04-x64.tar.gz) |
-   | Debian 12 x64 | [audiobridge-server-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/audiobridge-server-debian-12-x64.tar.gz) |
-   | Arch Linux x64 | [audiobridge-server-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/audiobridge-server-arch-x64.tar.gz) |
+   | Ubuntu 24.04 x64 | [audiobridge-server-ubuntu-24.04-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/audiobridge-server-ubuntu-24.04-x64.tar.gz) |
+   | Debian 12 x64 | [audiobridge-server-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/audiobridge-server-debian-12-x64.tar.gz) |
+   | Arch Linux x64 | [audiobridge-server-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/audiobridge-server-arch-x64.tar.gz) |
 
    Start with the CPU bundle. An optional
-   [Ubuntu 24.04 CUDA server](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz)
+   [Ubuntu 24.04 CUDA server](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz)
    requires compatible NVIDIA hardware, drivers and CUDA/cuDNN libraries;
    it is not needed for basic streaming or CPU voice cleanup.
 2. Install any missing runtime packages for your distribution. You do not
@@ -98,6 +98,10 @@ with `pipewire-pulse`). The release includes distro-specific CPU builds.
    | Ubuntu 24.04 | `sudo apt install libgtk-3-0t64 libwebkit2gtk-4.1-0 libpulse0 libcurl4t64 libarchive13t64 libjson-glib-1.0-0 ca-certificates pulseaudio-utils` |
    | Debian 12 | `sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 libpulse0 libcurl4 libarchive13 libjson-glib-1.0-0 ca-certificates pulseaudio-utils` |
    | Arch Linux | `sudo pacman -Syu --needed gtk3 webkit2gtk-4.1 libpulse curl libarchive json-glib ca-certificates` |
+
+   Watching windows from a client needs an X11 session on this computer, and
+   controllers need access to `/dev/uinput`; see the
+   [Linux server guide](linux/README.md).
 
    Run `pactl info` from your desktop session to check the existing sound
    service. If it is unavailable, follow your distro's PulseAudio/PipeWire
@@ -135,7 +139,7 @@ No Intel Mac release has been validated/published. The server has a smaller
 feature set than Windows/Linux, including default-input capture rather than
 automatic system playback loopback.
 
-1. Download [AudioBridge-Server-macOS-arm64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.3.3/AudioBridge-Server-macOS-arm64.tar.gz).
+1. Download [AudioBridge-Server-macOS-arm64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.0/AudioBridge-Server-macOS-arm64.tar.gz).
    The similarly named macOS **Client** ZIP is the receiver; use the server
    archive when this Mac is the sending computer.
 2. Verify and extract the download into a folder you own. The archive
@@ -169,10 +173,12 @@ automatic system playback loopback.
    client. Play the sound into the selected input route to verify reception.
 
 macOS currently sends fixed 10 ms Opus audio and does not offer the
-Windows/Linux PCM/frame controls, working remote PC settings/role controls,
-shared voice cleanup or verified in-app updates. Its onscreen jitter control
-does not propagate the new value to clients. To update, close the server,
-replace its executable and preserve the adjacent `approved_peers.txt` file.
+Windows/Linux PCM/frame controls, working remote PC settings,
+shared voice cleanup or verified in-app updates. To update, close the server,
+replace its executable and preserve the adjacent `approved_peers.txt` and
+`audiobridge_settings.ini` files. Watching Mac windows needs macOS 12.3 or newer
+and the **Screen Recording** permission; controlling the mouse and **Keep in
+view** need **Accessibility**, both in System Settings > Privacy & Security.
 See the [macOS server guide](mac/README.md) for source builds and limitations.
 
 ## Pair your first client
@@ -293,8 +299,9 @@ paired clients, their connection status and access level. Every new pairing
 is **Read only**: the client can listen, control its local playback and use
 eligible mic return. Grant **Admin** only to trusted devices that need to
 change server audio settings, toggle local mic passthrough, or operate PC
-media controls. Roles can be changed or revoked on the server; the macOS
-server does not yet implement per-device admin settings.
+media controls, or watch its windows. Roles can be changed or revoked on the
+server, on a Mac under **Devices & Access**. Using the mouse in a watched window
+needs **Allow remote control** there as well; it is off by default.
 
 To end a session, disconnect on the client, or close the server to stop all
 streams. Remove a saved pairing on the server to revoke that client's future
@@ -307,7 +314,7 @@ a new code; removed/expired pairings need approval again.
 | --- | --- |
 | Windows | **App updates** for 0.3.1+; manual ZIP upgrade from older versions. Keep `audiobridge_settings.txt` and `approved_peers.txt` beside the executable. |
 | Linux | **App updates** for official user-owned portable CPU bundles; manual bundle replacement for CUDA/custom or package-managed installations. Keep `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/`. |
-| macOS | Close the server, manually replace the downloaded executable, and keep `approved_peers.txt` in the same directory. |
+| macOS | Close the server, manually replace the downloaded executable, and keep `approved_peers.txt` and `audiobridge_settings.ini` in the same directory. |
 
 Always keep pairing files private; they contain authentication credentials.
 Back up settings and pairings before replacing files. See [update and data

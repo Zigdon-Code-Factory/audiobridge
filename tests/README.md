@@ -1,6 +1,6 @@
 # Regression tests
 
-Current release baseline: **0.3.3** (Android build 19). Tests separate shared
+Current release baseline: **0.4.0** (Android build 20). Tests separate shared
 native logic, platform integration, UI fixtures and physical-device checks.
 See [REVIEW.md](../REVIEW.md) for recorded release results and limitations;
 the commands below are for reproducing them, not a claim that all hardware
@@ -17,6 +17,29 @@ has been tested.
 | Linux server | [Linux server verification](../linux/README.md#verification) |
 | Linux receiver | [Linux client verification](../flutter_app/linux/README.md#verification) |
 | iOS and macOS clients | Native host tests plus Apple platform builds and device checks below |
+
+## Window video
+
+`video_protocol` (CTest) covers fragmentation, parity repair, reordering and loss.
+`peer_control` covers the Admin checks, and `flutter test
+test/window_view_test.dart` the viewer. `input_protocol` (CTest) covers mouse and controller packets. Three programs need a real desktop,
+so they are built but not run by CTest:
+
+- `window_stream_test` opens its own windows and checks capture, encoding,
+  switching, resizing, minimizing, covering and closing. Run it on an idle PC;
+  it requires more than 40 fps.
+- `remote_input_test` moves the real mouse pointer inside its own window and plugs in a
+  virtual controller if the ViGEmBus driver is installed. It refuses to start while
+  someone uses the PC.
+- `window_stream_host <port> <device name> [seconds] [drawn fps] [1 = allow control]` is a small server for
+  trying the app without touching an installed AudioBridge. It grants Admin to
+  the first device with exactly that name, so run it only on a trusted network.
+  It plays a quiet tone, to show whether video disturbs audio.
+  Repeat measurements with its windows minimized while streaming another window:
+  Windows 11 coarsens an app's timers then, which no automated test covers.
+  It prints the mouse input its windows receive. `adb shell hid <file>` can simulate a
+  controller on the phone; its Guide button opens the Game Bar on the PC, which then
+  hides controller input from other programs.
 
 ## In-app updates and releases
 

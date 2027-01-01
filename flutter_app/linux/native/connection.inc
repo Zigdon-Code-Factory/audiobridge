@@ -33,7 +33,8 @@ public:
         serverAddr_.sin_family = AF_INET;
         serverAddr_.sin_port = htons(serverPort);
         if (inet_pton(AF_INET, serverIp, &serverAddr_.sin_addr) != 1) return fail("error|invalid_ip");
-        int sockBufBytes = 262144, tos = 0xB8;
+        // Room for a video keyframe burst while the receive thread is busy.
+        int sockBufBytes = 1048576, tos = 0xB8;
         setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, &sockBufBytes, sizeof(sockBufBytes));
         setsockopt(socket_, SOL_SOCKET, SO_SNDBUF, &sockBufBytes, sizeof(sockBufBytes));
         setsockopt(socket_, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
@@ -226,6 +227,23 @@ public:
         return sendPacket(packet, sizeof(packet));
     }
 
+    bool sendVideoRequest(const VideoProtocol::Request& request) {
+        if (!connected_) return false;
+        uint8_t packet[16 + VideoProtocol::requestSize]{};
+        writeHeader(packet, VideoProtocol::controlType,
+                    static_cast<uint16_t>(VideoProtocol::requestSize));
+        VideoProtocol::encode(request, packet + 16);
+        return sendPacket(packet, sizeof(packet));
+    }
+
+    bool sendInput(InputProtocol::Sender& input) {
+        uint8_t packet[16 + InputProtocol::packetSize]{};
+        writeHeader(packet, InputProtocol::packetType,
+                    static_cast<uint16_t>(InputProtocol::packetSize));
+        input.take(packet + 16);
+        return connected_ && sendPacket(packet, sizeof(packet));
+    }
+
     void sendKeepalive() {
         if (!connected_) return;
         uint8_t packet[16];
@@ -406,6 +424,17 @@ private:
                 }
                 break;
             }
+            case VideoProtocol::controlType: {
+                if (declaredLen > 0) {
+                    const std::string json(reinterpret_cast<const char*>(data + 16), declaredLen);
+                    if (json.find('\0') == std::string::npos)
+                        notifyDart("onVideoState", json.c_str());
+                }
+                break;
+            }
+            case VideoProtocol::dataType:
+                onVideoFragment(data + 16, declaredLen);
+                break;
             case PACKET_MEDIA_INFO: {
                 uint16_t payloadLen;
                 memcpy(&payloadLen, data + 14, 2);

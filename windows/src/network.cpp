@@ -109,6 +109,7 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
         const auto found = approvedPeers_.find(id);
         return found != approvedPeers_.end() && found->second.pskHex == key && found->second.admin;
     });
+    if (onVideoRequest_) sessions_->enableVideo();
     running_ = true;
     discoveryThread_ = std::thread(&Network::discoveryThread, this);
     streamThread_ = std::thread(&Network::streamThread, this);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridgeServer VERSION 0.3.3 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ set(WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(webview)
 
+include(vigem.cmake)
 include(voice_effects.cmake)
 
 add_library(audiobridge_update_support STATIC src/update_support.cpp)
@@ -58,6 +59,9 @@ add_executable(audiobridge WIN32
     src/network.cpp
     src/gui.cpp
     src/app_updater.cpp
+    src/h264_encoder.cpp
+    src/window_stream.cpp
+    src/remote_input.cpp
     src/version.rc
     ../common/dtls_session.cpp
 )
@@ -81,6 +85,13 @@ target_link_libraries(audiobridge PRIVATE
     avrt
     iphlpapi
     windowsapp
+    d3d11
+    dxgi
+    dwmapi
+    mfplat
+    mfuuid
+    strmiids
+    ViGEmClient
     advapi32
     shell32
     mbedtls

@@ -21,6 +21,8 @@
 #include "opus_encoder.h"
 #include "opus_decoder.h"
 #include "network.h"
+#include "window_stream.h"
+#include "remote_input.h"
 #include "gui.h"
 #include "app_version.h"
 
@@ -119,6 +121,8 @@ struct AppSettings {
     std::string preferredLocalMic;        // selected endpoint even while passthrough is off
     std::string localMicName;             // display name of the selected PC microphone
     bool preferNativeMic = true;
+    bool videoSharing = true;             // Admin devices may watch windows/displays
+    bool remoteControl = false;           // Admin devices may use the mouse and a controller
     std::string inputDeviceName;   // empty = default
     std::string outputDeviceName;  // empty = default
 };
@@ -161,14 +165,16 @@ static AppSettings loadSettings() {
         else if (key == "local_mic_name") s.localMicName = val;
         else if (key == "local_mic_preferred") s.preferredLocalMic = val;
         else if (key == "native_mic") { s.preferNativeMic = (val != "0"); }
+        else if (key == "video_sharing") { s.videoSharing = (val != "0" && val != "false"); }
+        else if (key == "remote_control") { s.remoteControl = (val == "1"); }
         else if (key == "voice") { s.voice = VoiceSettings::parse(val); }
     }
     return s;
 }
 
-static void saveSettings(const AppSettings& s) {
+static bool saveSettings(const AppSettings& s) {
     std::ofstream file(getSettingsPath(), std::ios::trunc);
-    if (!file.is_open()) return;
+    if (!file.is_open()) return false;
     file << "# AudioBridge settings\n";
     file << "jitter=" << s.jitterBufferMs << "\n";
     file << "frame=" << s.frameSizeMs << "\n";
@@ -180,7 +186,11 @@ static void saveSettings(const AppSettings& s) {
     file << "local_mic_name=" << s.localMicName << "\n";
     file << "local_mic_preferred=" << s.preferredLocalMic << "\n";
     file << "native_mic=" << (s.preferNativeMic ? "1" : "0") << "\n";
+    file << "video_sharing=" << (s.videoSharing ? "1" : "0") << "\n";
+    file << "remote_control=" << (s.remoteControl ? "1" : "0") << "\n";
     file << "voice=" << s.voice.serialize() << "\n";
+    file.close();
+    return !file.fail();
 }
 
 
@@ -191,6 +201,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // sleeps ~1ms instead of the default ~15.6ms — without this, WASAPI's 10ms
     // capture buffer overflows every poll cycle causing DATA_DISCONTINUITY gaps.
     timeBeginPeriod(1);
+    // Windows 11 otherwise ignores that request while the window is minimized or covered.
+    PROCESS_POWER_THROTTLING_STATE throttling{PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                              PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling, sizeof(throttling));
 
     // Open log file
     std::string logPath = getExeDir() + "audiobridge.log";
@@ -480,6 +494,57 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             mediaWakeCv.notify_one();
         }
     );
+
+    // Declared after network and gui: it stops before either goes away.
+    const bool windowVideo = WindowStreamHost::supported();
+    WindowStreamHost windowStream(
+        [&](uint64_t session, uint8_t type, const uint8_t* data, size_t length) {
+            return network.sendVideo(session, type, data, length);
+        },
+        [&](const std::string& message) { gui.addLogMessage(message); });
+    windowStream.allow(windowVideo && settings.videoSharing);
+    if (windowVideo)
+        network.setVideoCallback([&](uint64_t session, const std::string& name, const VideoProtocol::Request& request) {
+            windowStream.request(session, name, request);
+        });
+    RemoteInput remoteInput(
+        [&](uint64_t session, uint32_t stream, WindowStreamHost::Target& target) {
+            return windowStream.target(session, stream, target);
+        },
+        [&](uint64_t session, uint32_t stream, const std::string& message) {
+            const auto json = RemoteInput::noticeJson(stream, message);
+            network.sendVideo(session, VideoProtocol::controlType, reinterpret_cast<const uint8_t*>(json.data()), json.size());
+        },
+        [&](const std::string& message) { gui.addLogMessage(message); });
+    remoteInput.allow(windowVideo && settings.videoSharing && settings.remoteControl);
+    network.setInputCallback([&](uint64_t session, const std::string& name, const InputProtocol::State& state) {
+        remoteInput.receive(session, name, state);
+    });
+    network.setSessionEndCallback([&](uint64_t session) { remoteInput.end(session); });
+    gui.setVideoSharingCallback([&](bool allowed) {
+        settings.videoSharing = allowed;
+        const bool saved = saveSettings(settings);
+        // Never leave it on without a record; switching it off always takes effect.
+        if (allowed && !saved) settings.videoSharing = false;
+        const bool active = windowVideo && settings.videoSharing;
+        windowStream.allow(active);
+        remoteInput.allow(active && settings.remoteControl);
+        permissionStateDirty = true;
+        gui.addLogMessage(!saved ? "The video sharing setting could not be saved"
+                          : active ? "Video sharing is on for Admin devices" : "Video sharing is off");
+        return saved;
+    });
+    gui.setRemoteControlCallback([&](bool allowed) {
+        settings.remoteControl = allowed;
+        const bool saved = saveSettings(settings);
+        // Never leave it on without a record; switching it off always takes effect.
+        if (allowed && !saved) settings.remoteControl = false;
+        remoteInput.allow(windowVideo && settings.videoSharing && settings.remoteControl);
+        permissionStateDirty = true;
+        gui.addLogMessage(!saved ? "The remote control setting could not be saved"
+                          : allowed ? "Remote control is allowed for Admin devices" : "Remote control is off");
+        return saved;
+    });
 
     if (!network.initialize(computerName)) {
         MessageBoxA(nullptr, "Failed to initialize network", "AudioBridge Server Error", MB_OK | MB_ICONERROR);
@@ -967,6 +1032,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             ",\"loopback\":" + (loopbackMode ? "true" : "false") + ",\"captureReady\":" + (capture.isRunning() ? "true" : "false") +
             ",\"outputReady\":" + ((useVirtualMic.load() ? virtualMic.status() == VirtualMicrophone::Status::Ready : render.isRunning()) ? "true" : "false") +
             ",\"voiceReady\":" + (voiceReady ? "true" : "false") +
+            ",\"windowVideo\":" + (windowVideo && settings.videoSharing ? "true" : "false") +
+            ",\"windowInput\":" + (windowVideo && settings.videoSharing && settings.remoteControl ? "true" : "false") +
             ",\"localMicEnabled\":" + (settings.localMicSource != "off" ? "true" : "false") +
             ",\"localMicRunning\":" + (localMic && localMic->isRunning() && !localMic->hasFailed() ? "true" : "false") +
             ",\"localMicAvailable\":" + (input != localInputs.end() ? "true" : "false") +
@@ -1162,6 +1229,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
         stats.localMicEnabled = settings.localMicSource != "off";
         stats.localMic = localMic != nullptr;
+        stats.videoSharingSupported = windowVideo;
+        stats.videoSharing = settings.videoSharing;
+        stats.remoteControl = settings.remoteControl;
         stats.localMicId = utf8ToWide(selectedLocalMic());
         stats.localMicName = settings.localMicName;
         stats.localMicError = localMic ? std::string() : localMicError;
@@ -1291,6 +1361,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     mediaWakeCv.notify_one();
     mediaInfoThread.join();
     capture.stop();
+    remoteInput.stop();
+    windowStream.stop();
     network.shutdown();
     localMic.reset();
     voiceEffects.stop();

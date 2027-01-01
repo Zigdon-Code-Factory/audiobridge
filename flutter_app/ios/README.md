@@ -1,6 +1,6 @@
 # AudioBridge Client for iPhone and iPad
 
-The iOS client is included in 0.3.3 (iOS/iPadOS deployment target 13.0). The
+The iOS client is included in 0.4.0 (iOS/iPadOS deployment target 13.0). The
 release passed a simulator build, but no device-signed IPA or App Store/TestFlight
 release is published. Build and sign it on a Mac to install it on your device.
 For a first installation and connection, see the
@@ -54,8 +54,11 @@ to renew it. To check compilation without a device, run
   interruption, Bluetooth and microphone behavior has not been release-tested.
 - Pairings and persistent identity live under app-private Application Support
   `AudioBridge` (excluded from backup on a best-effort basis).
-- PC settings and media controls require a capable Windows/Linux server and
-  a current Admin grant. Read-only audio/mic return remains available.
+- PC settings require a capable Windows/Linux server and a current Admin grant,
+  media controls any server with one. Read-only audio/mic return remains available.
+- **Watch a PC window** also needs Admin. With **Allow remote control** on at the
+  server, the screen works as a touchpad and a connected game controller is passed
+  on. Controllers and real devices have not been release-tested; the simulator has.
 - Native logs appear in Xcode's console and in Console.app; filter on `AudioBridge`.
 
 ## Not on iOS yet

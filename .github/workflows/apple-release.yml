@@ -38,6 +38,13 @@ jobs:
           cp mac/build/_deps/webview-src/LICENSE mac/build/package/licenses/webview.txt
           cp mac/README.md mac/build/package/README.md
           tar -C mac/build/package -czf mac/build/AudioBridge-Server-macOS-arm64.tar.gz audiobridge-server README.md licenses
+      - name: Test the macOS server
+        # Natively: this machine cannot run the arm64 build above.
+        run: |
+          cmake -S mac -B mac/build-tests -DCMAKE_BUILD_TYPE=Release -DAUDIOBRIDGE_BUILD_TESTS=ON
+          cmake --build mac/build-tests --parallel 3 \
+            --target video_protocol_test input_protocol_test h264_encoder_test
+          ctest --test-dir mac/build-tests --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: audiobridge-macos-server-arm64

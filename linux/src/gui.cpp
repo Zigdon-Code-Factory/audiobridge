@@ -137,6 +137,17 @@ void ServerGui::setupBindings() {
         const bool ok = onPeerRole_ && onPeerRole_(input.substr(2), input[0] == '1');
         return ok ? "{\"applied\":true}" : "{\"applied\":false}";
     });
+    webview_->bind("_setVideoSharing", [this](const std::string& args) -> std::string {
+        const int v = parseFirstInt(args);
+        if (!onVideoSharing_ || (v != 0 && v != 1)) return R"({"applied":false})";
+        return onVideoSharing_(v != 0) ? R"({"applied":true})" : R"({"applied":false})";
+    });
+    webview_->bind("_setRemoteControl", [this](const std::string& args) -> std::string {
+        const int v = parseFirstInt(args);
+        if (!onRemoteControl_ || (v != 0 && v != 1)) return R"({"applied":false})";
+        onRemoteControl_(v != 0);
+        return R"({"applied":true})";
+    });
     webview_->bind("_voiceSettings", [this](const std::string& args) -> std::string {
         if (onVoiceChange_) onVoiceChange_(parseFirstString(args));
         return "{}";
@@ -316,6 +327,9 @@ std::string ServerGui::buildStateJson() {
     s += "\"kernelTap\":" + std::string(stats_.kernelTap ? "true" : "false") + ",";
     s += "\"captureReady\":" + std::string(stats_.captureReady ? "true" : "false") + ",";
     s += "\"outputReady\":" + std::string(stats_.outputReady ? "true" : "false") + ",";
+    if (stats_.videoSharingSupported)
+        s += "\"videoSharing\":" + std::string(stats_.videoSharing ? "true" : "false") + ",";
+    s += "\"remoteControl\":" + std::string(stats_.remoteControl ? "true" : "false") + ",";
     s += "\"localMic\":" + std::string(stats_.localMic ? "true" : "false") + ",";
     s += "\"localMicEnabled\":" + std::string(stats_.localMicEnabled ? "true" : "false") + ",";
     s += "\"localMicId\":\"" + escapeJson(wideToUtf8(stats_.localMicId)) + "\",";

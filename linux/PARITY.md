@@ -37,6 +37,8 @@ certification.
 | CPU/GPU usage and processing overload | Process CPU time and available DRM engine data, shared DSP timing/alerts | CPU telemetry regression, unavailable GPU state; real GPU telemetry pending |
 | Desktop workspace, studio meters, routing/readiness, compact layout and settings | Shared Windows markup and JS adapted to GTK/WebKit and Linux routes | 19 webview binding names, 15 orchestration callbacks, six voice-command cases, two remote-control methods compared; same UI test and real WebKit launch |
 | Play/pause, next/previous and media metadata | Session-bus MPRIS | Mock MPRIS player integration |
+| Window/display video streaming, keep-in-view and raise | X11/XComposite/XShm capture + XRandR displays + static OpenH264 Baseline H.264 encoder, EWMH keep-on-top/monitor placement | `video_protocol`, `linux_window_stream` under Xvfb (H.264 Annex B, X11 capture, 2-viewer cap, window close) |
+| Remote mouse control & virtual Xbox 360 controller | XTest cursor/button/scroll injection confined to watched target + `/dev/uinput` Xbox 360 gamepad (`0x045e:0x028e`), opt-in toggle | `input_protocol`, `linux_remote_input` under Xvfb (XTest bounds/clicks/scroll/silence, evdev pad translation, uinput notice) |
 | Voice-priority network traffic | DSCP EF socket marking | Socket QoS state and normal transport; actual network prioritization depends on the router |
 | Verified app updates and retained data | Official distro-specific asset, SHA-256, safe staging, bundle swap/rollback, private XDG data | Metadata/archive verification, swap and rollback fixtures, installed archive checks |
 
@@ -86,6 +88,11 @@ the CPU server and client build/runtime checks on the three distro images.
 - Linux media control requires an MPRIS-compatible application; Linux
   updater behavior is fixture-tested, not an actual published release
   installation. Package-managed/custom installs update manually.
+- Linux window/display streaming uses X11/XComposite/XRandR (works on X11 and
+  XWayland for X11 windows); in Wayland sessions displays and mouse control are
+  refused, and native portal capture is not yet implemented. Virtual Xbox 360 controller injection requires read/write access
+  to `/dev/uinput` (which is unavailable in unprivileged WSL/container tests and
+  therefore verified at the protocol/mapping and graceful-notice layers).
 - Android Telecom and Apple audio-session/route behavior are receiver-specific
   features, not Linux server features. The iOS and macOS client ports arrived
   in 0.3.1; they are independently documented and still require hardware tests.

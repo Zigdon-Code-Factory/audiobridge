@@ -1,10 +1,12 @@
 #include "audiobridge_plugin.h"
+#include "gamepad_linux.h"
 #include "../native/audiobridge_linux.h"
 
 #include <glib/gstdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -12,6 +14,40 @@
 #include <mutex>
 #include <string>
 #include <thread>
+
+G_DECLARE_FINAL_TYPE(AbVideoTexture, ab_video_texture, AB, VIDEO_TEXTURE, FlPixelBufferTexture)
+
+struct _AbVideoTexture {
+    FlPixelBufferTexture parent_instance;
+};
+
+G_DEFINE_TYPE(AbVideoTexture, ab_video_texture, fl_pixel_buffer_texture_get_type())
+
+static gboolean ab_video_texture_copy_pixels(FlPixelBufferTexture* /*texture*/,
+                                             const uint8_t** out_buffer,
+                                             uint32_t* width,
+                                             uint32_t* height,
+                                             GError** /*error*/) {
+    const uint8_t* pixels = nullptr;
+    uint32_t w = 0, h = 0;
+    if (ab_video_copy_frame(&pixels, &w, &h) && pixels && w > 0 && h > 0) {
+        *out_buffer = pixels;
+        *width = w;
+        *height = h;
+        return TRUE;
+    }
+    static const uint8_t kEmptyPixel[4] = {0, 0, 0, 255};
+    *out_buffer = kEmptyPixel;
+    *width = 1;
+    *height = 1;
+    return TRUE;
+}
+
+static void ab_video_texture_class_init(AbVideoTextureClass* klass) {
+    FL_PIXEL_BUFFER_TEXTURE_CLASS(klass)->copy_pixels = ab_video_texture_copy_pixels;
+}
+
+static void ab_video_texture_init(AbVideoTexture* /*self*/) {}
 
 namespace {
 // Schedule on GTK, never invoke Flutter's messenger from a PA/network thread.
@@ -86,7 +122,24 @@ using Call = std::shared_ptr<FlMethodCall>;
 
 class Bridge {
 public:
-    explicit Bridge(FlBinaryMessenger* messenger) {
+    explicit Bridge(FlView* view)
+        : view_(view),
+          gamepad_(
+              [](bool connected, uint16_t buttons, uint8_t lt, uint8_t rt,
+                 int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
+                  ab_video_gamepad(connected, buttons, lt, rt, lx, ly, rx, ry);
+              },
+              [](const char* name) {
+                  const bool hasName = name != nullptr;
+                  std::string copy = hasName ? name : "";
+                  post([hasName, copy = std::move(copy)] {
+                      if (bridge) bridge->gamepadDevice(hasName ? copy.c_str() : nullptr);
+                  });
+              }) {
+        FlEngine* engine = fl_view_get_engine(view_);
+        FlBinaryMessenger* messenger = fl_engine_get_binary_messenger(engine);
+        registrar_ = FL_TEXTURE_REGISTRAR(g_object_ref(fl_engine_get_texture_registrar(engine)));
+        g_object_add_weak_pointer(G_OBJECT(view_), reinterpret_cast<gpointer*>(&view_));
         g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
         channel_ = fl_method_channel_new(messenger, "com.audiobridge/audio", FL_METHOD_CODEC(codec));
         fl_method_channel_set_method_call_handler(channel_, [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
@@ -101,6 +154,7 @@ public:
     }
 
     ~Bridge() {
+        closeVideoTexture();
         ab_set_event_handler(nullptr);
         fl_method_channel_set_method_call_handler(channel_, nullptr, nullptr, nullptr);
         ab_cancel_connect();
@@ -112,6 +166,8 @@ public:
         cv_.notify_all();
         worker_.join();
         ab_disconnect();
+        if (view_) g_object_remove_weak_pointer(G_OBJECT(view_), reinterpret_cast<gpointer*>(&view_));
+        g_clear_object(&registrar_);
         g_object_unref(channel_);
     }
 
@@ -125,7 +181,97 @@ public:
         fl_method_channel_invoke_method(channel_, method.c_str(), value, nullptr, nullptr, nullptr);
     }
 
+    void gamepadDevice(const char* name) {
+        g_autoptr(FlValue) value = name ? fl_value_new_string(name) : fl_value_new_null();
+        fl_method_channel_invoke_method(channel_, "onGamepad", value, nullptr, nullptr, nullptr);
+    }
+
+    void markVideoFrameAvailable() {
+        frameNotifyPending_.store(false, std::memory_order_release);
+        if (registrar_ && videoTexture_) {
+            fl_texture_registrar_mark_texture_frame_available(registrar_, videoTexture_);
+        }
+    }
+
 private:
+    int maxDisplayFps() const {
+        if (view_ && GTK_IS_WIDGET(view_)) {
+            GdkWindow* win = gtk_widget_get_window(GTK_WIDGET(view_));
+            GdkDisplay* display = win ? gdk_window_get_display(win) : gdk_display_get_default();
+            if (display) {
+                GdkMonitor* monitor = win ? gdk_display_get_monitor_at_window(display, win) : nullptr;
+                if (!monitor) monitor = gdk_display_get_primary_monitor(display);
+                if (!monitor && gdk_display_get_n_monitors(display) > 0)
+                    monitor = gdk_display_get_monitor(display, 0);
+                if (monitor) {
+                    const int mhz = gdk_monitor_get_refresh_rate(monitor);
+                    if (mhz > 0) return (mhz + 500) / 1000;
+                }
+            }
+        }
+        return 60;
+    }
+
+    int64_t openVideoTexture() {
+        closeVideoTexture();
+        if (!registrar_) return -1;
+        AbVideoTexture* tex = AB_VIDEO_TEXTURE(g_object_new(ab_video_texture_get_type(), nullptr));
+        if (!fl_texture_registrar_register_texture(registrar_, FL_TEXTURE(tex))) {
+            g_object_unref(tex);
+            return -1;
+        }
+        videoTexture_ = FL_TEXTURE(tex);
+        frameNotifyPending_.store(false, std::memory_order_relaxed);
+        ab_set_video_frame_ready_handler([]() {
+            if (!bridge) return;
+            if (!bridge->frameNotifyPending_.exchange(true, std::memory_order_acq_rel)) {
+                post([] {
+                    if (bridge) bridge->markVideoFrameAvailable();
+                });
+            }
+        });
+        gamepad_.watch(true);
+        // Watching needs no mouse or keyboard, which would otherwise blank the screen.
+        if (GtkWidget* top = view_ ? gtk_widget_get_toplevel(GTK_WIDGET(view_)) : nullptr; GTK_IS_WINDOW(top))
+            if (GtkApplication* app = gtk_window_get_application(GTK_WINDOW(top)))
+                inhibit_ = gtk_application_inhibit(app, GTK_WINDOW(top), GTK_APPLICATION_INHIBIT_IDLE, "Watching a PC window");
+        return fl_texture_get_id(videoTexture_);
+    }
+
+    void setVideoInput(bool on) {
+        if (inputTimerId_ != 0) {
+            g_source_remove(inputTimerId_);
+            inputTimerId_ = 0;
+        }
+        if (on) {
+            inputTimerId_ = g_timeout_add(30, [](gpointer) -> gboolean {
+                ab_input_tick();
+                return G_SOURCE_CONTINUE;
+            }, nullptr);
+        }
+        gamepad_.setForwarding(on);
+    }
+
+    void closeVideoTexture() {
+        setVideoInput(false);
+        gamepad_.watch(false);
+        ab_set_video_frame_ready_handler(nullptr);
+        frameNotifyPending_.store(false, std::memory_order_relaxed);
+        ab_stop_video();
+        if (inhibit_) {
+            if (GApplication* app = g_application_get_default()) gtk_application_uninhibit(GTK_APPLICATION(app), inhibit_);
+            inhibit_ = 0;
+        }
+        if (videoTexture_) {
+            if (registrar_) fl_texture_registrar_unregister_texture(registrar_, videoTexture_);
+            // The raster thread may still be drawing it, without holding a reference of its own.
+            g_timeout_add(1000, [](gpointer texture) -> gboolean {
+                g_object_unref(texture);
+                return G_SOURCE_REMOVE;
+            }, videoTexture_);
+            videoTexture_ = nullptr;
+        }
+    }
     void enqueue(std::function<void()> job) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) {
@@ -280,6 +426,55 @@ private:
             } else {
                 reply(call, fl_value_new_bool(ab_send_desktop_control(request, revision, command, asInt(value))));
             }
+        } else if (method == "videoMaxFps") {
+            reply(call, fl_value_new_int(maxDisplayFps()));
+        } else if (method == "videoOpen") {
+            const int64_t id = openVideoTexture();
+            if (id < 0) fail(call, "VIDEO_TEXTURE", "Could not register video texture.");
+            else reply(call, fl_value_new_int(id));
+        } else if (method == "videoClose") {
+            closeVideoTexture();
+            reply(call);
+        } else if (method == "videoSurface") {
+            const auto width = asInt(arg(call, "width"), 0);
+            const auto height = asInt(arg(call, "height"), 0);
+            const bool ok = videoTexture_ != nullptr && width > 0 && height > 0;
+            if (ok && registrar_) {
+                fl_texture_registrar_mark_texture_frame_available(registrar_, videoTexture_);
+            }
+            reply(call, fl_value_new_bool(ok));
+        } else if (method == "videoRequest") {
+            const bool ok = ab_send_video_request(
+                static_cast<int32_t>(asInt(arg(call, "op"), -1)),
+                static_cast<int32_t>(asInt(arg(call, "quality"), 0)),
+                static_cast<int32_t>(asInt(arg(call, "fps"), 0)),
+                static_cast<int32_t>(asInt(arg(call, "keep"), 0)),
+                static_cast<int32_t>(asInt(arg(call, "kind"), 0)),
+                static_cast<uint32_t>(asInt(arg(call, "source"), 0)),
+                static_cast<uint32_t>(asInt(arg(call, "stream"), 0)));
+            reply(call, fl_value_new_bool(ok));
+        } else if (method == "videoFps") {
+            reply(call);
+        } else if (method == "videoStats") {
+            const auto s = ab_get_video_stats();
+            auto* map = fl_value_new_map();
+            set(map, "rendered", fl_value_new_int(static_cast<int64_t>(s.rendered)));
+            set(map, "bytes", fl_value_new_int(static_cast<int64_t>(s.bytes)));
+            set(map, "recoveries", fl_value_new_int(static_cast<int64_t>(s.recoveries)));
+            set(map, "hostMs", fl_value_new_float(s.host_ms));
+            set(map, "decodeMs", fl_value_new_float(s.decode_ms));
+            set(map, "idleMs", fl_value_new_float(s.idle_ms));
+            set(map, "rttMs", fl_value_new_float(s.rtt_ms));
+            reply(call, map);
+        } else if (method == "videoInput") {
+            setVideoInput(videoTexture_ != nullptr && asBool(arg(call, "on")));
+            reply(call);
+        } else if (method == "videoMouse") {
+            ab_video_mouse(
+                static_cast<int32_t>(asInt(arg(call, "kind"), -1)),
+                static_cast<int32_t>(asInt(arg(call, "a"), 0)),
+                static_cast<int32_t>(asInt(arg(call, "b"), 0)));
+            reply(call);
         } else if (method == "sendKeepalive") {
             // Linux transport also maintains heartbeat while Flutter is busy.
             ab_send_keepalive();
@@ -299,7 +494,14 @@ private:
         }
     }
 
-    FlMethodChannel* channel_;
+    FlView* view_ = nullptr;
+    FlTextureRegistrar* registrar_ = nullptr;
+    FlTexture* videoTexture_ = nullptr;
+    FlMethodChannel* channel_ = nullptr;
+    guint inputTimerId_ = 0;
+    guint inhibit_ = 0;
+    std::atomic<bool> frameNotifyPending_{false};
+    LinuxGamepad gamepad_;
     std::thread worker_;
     std::mutex mutex_;
     std::condition_variable cv_;
@@ -310,7 +512,7 @@ private:
 };
 } // namespace
 
-void audiobridge_register(FlBinaryMessenger* messenger) {
-    if (!bridge) bridge = std::make_unique<Bridge>(messenger);
+void audiobridge_register(FlView* view) {
+    if (!bridge) bridge = std::make_unique<Bridge>(view);
 }
 void audiobridge_shutdown() { bridge.reset(); }

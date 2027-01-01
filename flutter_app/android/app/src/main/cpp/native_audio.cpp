@@ -19,6 +19,9 @@
 #include "client_log.h"
 #include "client_mic.h"
 #include "client_playback.h"
+#include "video_decoder.h"
+
+#include <android/native_window_jni.h>
 
 #define LOG_TAG "AudioBridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -517,15 +520,18 @@ static void notifyDart(uint64_t generation, const char* method, const char* data
     if (attached) g_jvm->DetachCurrentThread();
 }
 
+static void requestVideo(const VideoProtocol::Request& request);
+
 class AndroidConnectionHost final : public abclient::ClientConnection::Host {
 public:
-    AndroidConnectionHost(AudioPlayer& player, AudioRecorder& recorder)
-        : player_(player), recorder_(recorder) {}
+    AndroidConnectionHost(AudioPlayer& player, AudioRecorder& recorder, VideoDecoder& video)
+        : player_(player), recorder_(recorder), video_(video) {}
     void onEvent(const char* method, const char* data) override { notifyDart(0, method, data); }
     void onSessionEvent(uint64_t generation, const char* method, const char* data) override {
         notifyDart(generation, method, data);
     }
     void onAudioPacket(const uint8_t* packet, int length) override { player_.feedPacket(packet, length); }
+    void onVideoFragment(const uint8_t* data, size_t length) override { video_.feed(data, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
         if (settings.frameMsValid) recorder_.setFrameSizeMs(settings.frameMs);
         player_.applyStreamSettings(settings);
@@ -544,15 +550,30 @@ public:
 private:
     AudioPlayer& player_;
     AudioRecorder& recorder_;
+    VideoDecoder& video_;
 };
 
 struct AndroidRuntime {
     AudioPlayer player;
     AudioRecorder recorder;
+    VideoDecoder video{{
+        [](uint32_t stream) {
+            VideoProtocol::Request request;
+            request.op = VideoProtocol::Op::Keyframe;
+            request.stream = stream;
+            requestVideo(request);
+        },
+        [](uint32_t stream) {
+            VideoProtocol::Request request;
+            request.op = VideoProtocol::Op::Stop;
+            request.stream = stream;
+            requestVideo(request);
+        },
+        [](const std::string& json) { notifyDart(0, "onVideoFormat", json.c_str()); }}};
     AndroidConnectionHost host;
     abclient::ClientConnection connection;
 
-    AndroidRuntime() : host(player, recorder), connection(host) {}
+    AndroidRuntime() : host(player, recorder, video), connection(host) {}
     ~AndroidRuntime() {
         recorder.stopRequested(0);
         connection.disconnect();
@@ -568,6 +589,13 @@ static abclient::ClientConnection& g_connection = g_runtime.connection;
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*) {
     g_connection.enqueueMic(data, len);
 }
+
+static void requestVideo(const VideoProtocol::Request& request) {
+    g_connection.sendVideoRequest(request);
+}
+
+// Mouse and controller input for the PC window being watched. Main thread only.
+static InputProtocol::Sender g_input;
 
 // Save JVM reference for JNI callbacks
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
@@ -790,6 +818,91 @@ JNIEXPORT jboolean JNICALL
 Java_com_audiobridge_audiobridge_MainActivity_nativeSendDesktopControl(
         JNIEnv*, jobject, jint request, jint revision, jint command, jint value) {
     return g_connection.sendDesktopControl(uint32_t(request), uint32_t(revision), uint32_t(command), value);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeSendVideoRequest(
+        JNIEnv*, jobject, jint op, jint quality, jint fps, jint keep, jint kind, jlong source, jlong stream) {
+    using namespace VideoProtocol;
+    uint8_t wire[requestSize]{};
+    wire[0] = uint8_t(op);
+    wire[1] = uint8_t(quality);
+    wire[2] = uint8_t(kind);
+    wire[3] = uint8_t(fps);
+    wire[12] = uint8_t(keep);
+    put32(wire + 4, uint32_t(source));
+    put32(wire + 8, uint32_t(stream));
+    Request request;
+    if (!decode(wire, sizeof(wire), request)) return JNI_FALSE;
+    if (request.op == Op::Start) {
+        // A repeated request must not restart the input's running totals.
+        if (g_input.stream() != request.stream) g_input.begin(request.stream);
+        g_runtime.video.begin(request.stream);
+    }
+    if (request.op == Op::Stop) {
+        g_input.begin(0);
+        g_runtime.video.end();
+    }
+    return g_connection.sendVideoRequest(request) ? JNI_TRUE : JNI_FALSE;
+}
+
+// For a screen that goes away without the app closing the viewer first.
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeStopVideo(JNIEnv*, jobject) {
+    g_input.begin(0);
+    VideoProtocol::Request request;
+    request.op = VideoProtocol::Op::Stop;
+    request.stream = g_runtime.video.end();
+    if (request.stream) requestVideo(request);
+}
+
+// kind 0: movement (a, b), 1: scrolling (a, b), 2: button a, pressed when b is not 0.
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeMouse(JNIEnv*, jobject, jint kind, jint a, jint b) {
+    if (!g_input.stream()) return;
+    if (kind == 0) g_input.move(a, b);
+    else if (kind == 1) g_input.scroll(a, b);
+    else if (kind == 2 && a >= 0 && a < jint(InputProtocol::buttonCount)) g_input.button(InputProtocol::Button(a), b != 0);
+    else return;
+    g_connection.sendInput(g_input);
+}
+
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeGamepad(
+        JNIEnv*, jobject, jboolean connected, jint buttons, jint leftTrigger, jint rightTrigger,
+        jint leftX, jint leftY, jint rightX, jint rightY) {
+    InputProtocol::Pad pad;
+    pad.buttons = uint16_t(buttons);
+    pad.leftTrigger = uint8_t(leftTrigger);
+    pad.rightTrigger = uint8_t(rightTrigger);
+    pad.leftX = int16_t(leftX);
+    pad.leftY = int16_t(leftY);
+    pad.rightX = int16_t(rightX);
+    pad.rightY = int16_t(rightY);
+    g_input.pad(connected, pad);
+    if (g_input.stream()) g_connection.sendInput(g_input);
+}
+
+// Called regularly while input is in use; repeats it against packet loss.
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeInputTick(JNIEnv*, jobject) {
+    if (g_input.due(InputProtocol::Sender::Clock::now())) g_connection.sendInput(g_input);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeVideoStats(JNIEnv* env, jobject) {
+    const auto s = g_runtime.video.stats();
+    const jdouble values[] = {double(s.rendered), double(s.bytes), double(s.recoveries), s.hostMs, s.decodeMs,
+                              s.idleMs, g_connection.rttMs()};
+    jdoubleArray result = env->NewDoubleArray(7);
+    if (result) env->SetDoubleArrayRegion(result, 0, 7, values);
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_audiobridge_audiobridge_MainActivity_nativeSetVideoSurface(
+        JNIEnv* env, jobject, jobject surface, jint width, jint height) {
+    g_runtime.video.setSurface(surface ? ANativeWindow_fromSurface(env, surface) : nullptr, width, height);
 }
 
 JNIEXPORT void JNICALL

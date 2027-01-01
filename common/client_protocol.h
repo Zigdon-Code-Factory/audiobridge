@@ -28,6 +28,8 @@ enum PacketType : uint8_t {
     PACKET_SESSION_INFO = 0x0a,   // PC -> phone, [mic allowed][connected phones]
     PACKET_DESKTOP_STATE = 0x0b,  // PC -> phone JSON; phone -> PC is a RemoteControl request
     PACKET_DESKTOP_RESULT = 0x0c, // PC -> phone, JSON
+    // 0x0d and 0x0e carry window video; see video_protocol.h.
+    // 0x0f carries mouse and controller input; see input_protocol.h.
 };
 
 constexpr uint8_t CTRL_DISCONNECT = 0x03;

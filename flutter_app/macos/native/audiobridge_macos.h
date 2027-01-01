@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -62,6 +63,36 @@ void ab_send_ping(void);
 double ab_get_rtt(void);
 bool ab_is_connected(void);
 bool ab_is_dtls_active(void);
+
+// --- Window/display video streaming and remote input ---
+// Complete H.264 Annex B access unit assembled on the receive thread; copy `data` before
+// returning if decoding asynchronously.
+typedef void (*ab_video_frame_handler)(uint32_t stream, uint16_t width, uint16_t height,
+                                       bool key, double host_ms, int64_t arrived_us,
+                                       const uint8_t* data, size_t length);
+void ab_set_video_frame_handler(ab_video_frame_handler handler);
+
+typedef struct {
+    uint64_t rendered;
+    uint64_t bytes;
+    uint32_t recoveries;
+    double host_ms;
+    double decode_ms;
+    double idle_ms;
+    double rtt_ms;
+} ab_video_stats;
+
+int64_t ab_steady_time_us(void);
+void ab_video_record_decoded(double decode_ms, double host_ms);
+void ab_video_decoder_error(uint32_t stream);
+bool ab_send_video_request(int32_t op, int32_t quality, int32_t fps, int32_t keep,
+                           int32_t kind, uint32_t source, uint32_t stream);
+void ab_stop_video(void);
+void ab_video_mouse(int32_t kind, int32_t a, int32_t b);
+void ab_video_gamepad(bool connected, uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger,
+                      int16_t left_x, int16_t left_y, int16_t right_x, int16_t right_y);
+void ab_input_tick(void);
+ab_video_stats ab_get_video_stats(void);
 
 #ifdef __cplusplus
 }

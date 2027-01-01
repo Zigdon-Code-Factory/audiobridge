@@ -2,6 +2,8 @@
 #include "dtls_session.h"
 #include "secure_pairing.h"
 #include "remote_control.h"
+#include "video_protocol.h"
+#include "input_protocol.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -22,7 +24,7 @@ class SecureServer {
         bool paused;
         double rtt;
     };
-    enum class Kind { Connected, Disconnected, Pair, Pause, Mic, Media, MediaInfo, MicReset, Remote };
+    enum class Kind { Connected, Disconnected, Pair, Pause, Mic, Media, MediaInfo, MicReset, Remote, Video, Input };
     struct Event {
         Kind kind;
         std::string id, name, key, code;
@@ -33,6 +35,20 @@ class SecureServer {
     SecureServer(DtlsSocket socket, Lookup lookup) : socket_(socket), lookup_(std::move(lookup)) {}
     using RoleLookup = std::function<bool(const std::string&, const std::string&)>;
     void enableControls(RoleLookup lookup) { roleLookup_ = std::move(lookup); }
+    // Window video shows the PC's screen, so it needs the same Admin role as PC changes.
+    void enableVideo() { video_ = true; }
+    // Sends to one session. False once it ended or lost Admin; the sender must then stop.
+    bool sendVideo(uint64_t session, uint8_t type, const uint8_t* data, size_t len) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& item : peers_) {
+            auto& peer = *item.second;
+            if (peer.order != session || peer.dead || peer.phase != Phase::Active) continue;
+            if (!admin(peer)) return false;
+            send(peer, type, data, len);
+            return !peer.dead;
+        }
+        return false;
+    }
     bool changePermissions(const std::string& id, const std::function<bool()>& persist) {
         std::lock_guard<std::mutex> applying(applyMutex_);
         std::lock_guard<std::mutex> lock(mutex_);
@@ -240,6 +256,10 @@ class SecureServer {
         uint64_t permissionEpoch = 0;
         Clock::time_point controlWindow{};
         unsigned controls = 0;
+        Clock::time_point videoWindow{};
+        unsigned videoRequests = 0;
+        Clock::time_point inputWindow{};
+        unsigned inputs = 0;
         double rtt = 0;
         int sendErrors = 0;
     };
@@ -283,6 +303,36 @@ class SecureServer {
         events_.push_back({Kind::Remote, peer.id, peer.name, peer.key, "",
             std::vector<uint8_t>(bytes, bytes + size), peer.order, peer.permissionEpoch});
     }
+    void video(Peer& peer, const uint8_t* bytes, size_t size) {
+        const auto now = Clock::now();
+        if (now - peer.videoWindow >= std::chrono::seconds(1)) {
+            peer.videoWindow = now;
+            peer.videoRequests = 0;
+        }
+        VideoProtocol::Request request;
+        if (++peer.videoRequests > 20 || !VideoProtocol::decode(bytes, size, request)) return;
+        if (!admin(peer)) {
+            if (request.op == VideoProtocol::Op::Stop) return;
+            const std::string json = "{\"type\":\"state\",\"stream\":" + std::to_string(request.stream) +
+                ",\"state\":\"denied\",\"message\":\"Watching PC windows needs Admin. Ask the desktop owner.\"}";
+            send(peer, VideoProtocol::controlType, reinterpret_cast<const uint8_t*>(json.data()), json.size());
+            return;
+        }
+        events_.push_back({Kind::Video, peer.id, peer.name, "", "",
+            std::vector<uint8_t>(bytes, bytes + size), peer.order});
+    }
+    // Whether remote control is switched on at all is the PC application's decision.
+    void input(Peer& peer, const uint8_t* bytes, size_t size) {
+        const auto now = Clock::now();
+        if (now - peer.inputWindow >= std::chrono::seconds(1)) {
+            peer.inputWindow = now;
+            peer.inputs = 0;
+        }
+        InputProtocol::State state;
+        if (++peer.inputs > 600 || !InputProtocol::decode(bytes, size, state) || !admin(peer)) return;
+        events_.push_back({Kind::Input, peer.id, peer.name, "", "",
+            std::vector<uint8_t>(bytes, bytes + size), peer.order});
+    }
     void text(const sockaddr_in &peer, const std::string &msg) {
         sendto(socket_, msg.data(), static_cast<int>(msg.size()), 0, (const sockaddr *)&peer, sizeof(peer));
     }
@@ -304,7 +354,8 @@ class SecureServer {
         if (len)
             memcpy(packet.data() + 16, data, len);
         if (p.dtls->send(packet.data(), len + 16) != int(len + 16)) {
-            if (++p.sendErrors >= 5)
+            // A video burst can exhaust socket buffers briefly; that must not end the audio.
+            if (type != VideoProtocol::dataType && ++p.sendErrors >= 5)
                 p.dead = true;
         } else
             p.sendErrors = 0;
@@ -492,6 +543,10 @@ class SecureServer {
                     events_.push_back({Kind::MediaInfo});
             } else if (type == RemoteControl::requestType) {
                 remote(p, plain + 16, len);
+            } else if (type == VideoProtocol::controlType && video_) {
+                video(p, plain + 16, len);
+            } else if (type == InputProtocol::packetType && video_) {
+                input(p, plain + 16, len);
             } else if (type == 4 && len && len <= 2000 && micOwner_ == p.endpoint) {
                 events_.push_back({Kind::Mic, "", "", "", "", std::vector<uint8_t>(plain + 16, plain + n)});
             } else if (type == 6 && len == 0) {
@@ -547,7 +602,7 @@ class SecureServer {
             }
             dismiss(p);
             if (p.phase == Phase::Active) {
-                events_.push_back({Kind::Disconnected, p.id, p.name});
+                events_.push_back({Kind::Disconnected, p.id, p.name, "", "", {}, p.order});
                 changed = true;
             }
             it = peers_.erase(it);
@@ -560,6 +615,7 @@ class SecureServer {
     DtlsSocket socket_;
     Lookup lookup_;
     RoleLookup roleLookup_;
+    bool video_ = false;
     std::string controlState_;
     mutable std::mutex mutex_;
     std::mutex applyMutex_;

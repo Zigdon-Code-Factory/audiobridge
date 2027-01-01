@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridgeServer VERSION 0.3.3 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+find_package(Threads REQUIRED)
 include(FetchContent)
 
 # Fetch libopus
@@ -39,14 +40,16 @@ set(WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(webview)
 
-# Native Linux desktop, audio, and updater dependencies.
+include(../common/openh264.cmake)
+
+# Native Linux desktop, audio, X11 capture/input, and updater dependencies.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 pkg_check_modules(JSON REQUIRED IMPORTED_TARGET json-glib-1.0)
-find_package(Threads REQUIRED)
+pkg_check_modules(X11_VIDEO REQUIRED IMPORTED_TARGET x11 xcomposite xrandr xfixes xext xtst)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 # The identical cross-platform ONNX DSP used by Windows. By default the pinned
@@ -133,12 +136,13 @@ add_library(audiobridge_linux_server_core STATIC
     src/audio_capture.cpp src/audio_render.cpp src/pulse_connection.cpp
     src/virtual_microphone.cpp src/linux_platform.cpp src/network.cpp
     src/opus_encoder.cpp src/opus_decoder.cpp src/app_updater.cpp
+    src/h264_encoder.cpp src/window_stream.cpp src/remote_input.cpp
     ../common/dtls_session.cpp)
 target_include_directories(audiobridge_linux_server_core PUBLIC src ../common)
 target_compile_definitions(audiobridge_linux_server_core PRIVATE AUDIOBRIDGE_LINUX_SERVER=1)
 target_link_libraries(audiobridge_linux_server_core PUBLIC
-    opus mbedtls mbedcrypto mbedx509 PkgConfig::PULSE PkgConfig::GIO PkgConfig::CURL
-    PkgConfig::ARCHIVE PkgConfig::JSON Threads::Threads)
+    opus mbedtls mbedcrypto mbedx509 openh264_enc PkgConfig::PULSE PkgConfig::GIO PkgConfig::CURL
+    PkgConfig::ARCHIVE PkgConfig::JSON PkgConfig::X11_VIDEO Threads::Threads)
 add_executable(audiobridge src/main.cpp src/gui.cpp)
 set_target_properties(audiobridge PROPERTIES OUTPUT_NAME audiobridge-server
     BUILD_RPATH "$ORIGIN/lib" INSTALL_RPATH "$ORIGIN/lib")
@@ -160,6 +164,31 @@ foreach(test server_security peer_control multistream)
     add_test(NAME ${test} COMMAND ${test}_test)
     set_tests_properties(${test} PROPERTIES TIMEOUT 45)
 endforeach()
+foreach(test video_protocol input_protocol)
+    add_executable(${test}_test "../tests/${test}_test.cpp")
+    target_include_directories(${test}_test PRIVATE ../common)
+    target_compile_options(${test}_test PRIVATE -UNDEBUG)
+    add_test(NAME ${test} COMMAND ${test}_test)
+    set_tests_properties(${test} PROPERTIES TIMEOUT 30)
+endforeach()
+add_executable(linux_window_stream_test tests/window_stream_test.cpp)
+target_link_libraries(linux_window_stream_test PRIVATE audiobridge_linux_server_core openh264_dec)
+target_compile_options(linux_window_stream_test PRIVATE -UNDEBUG)
+add_executable(linux_remote_input_test tests/remote_input_test.cpp)
+target_link_libraries(linux_remote_input_test PRIVATE audiobridge_linux_server_core)
+target_compile_options(linux_remote_input_test PRIVATE -UNDEBUG)
+find_program(XVFB_RUN xvfb-run)
+if(XVFB_RUN)
+    # Without -noreset the server restarts whenever its last client leaves, and may refuse the next.
+    set(XVFB_ARGS "-screen 0 1280x1024x24 -noreset")
+    add_test(NAME linux_window_stream COMMAND "${XVFB_RUN}" -a -s "${XVFB_ARGS}" "$<TARGET_FILE:linux_window_stream_test>")
+    add_test(NAME linux_remote_input COMMAND "${XVFB_RUN}" -a -s "${XVFB_ARGS}" "$<TARGET_FILE:linux_remote_input_test>")
+else()
+    add_test(NAME linux_window_stream COMMAND linux_window_stream_test)
+    add_test(NAME linux_remote_input COMMAND linux_remote_input_test)
+endif()
+set_tests_properties(linux_window_stream PROPERTIES TIMEOUT 30)
+set_tests_properties(linux_remote_input PROPERTIES TIMEOUT 30)
 add_executable(linux_audio_routing_test tests/audio_routing_test.cpp)
 target_link_libraries(linux_audio_routing_test PRIVATE audiobridge_linux_server_core)
 target_compile_options(linux_audio_routing_test PRIVATE -UNDEBUG)
@@ -167,7 +196,7 @@ target_compile_options(linux_audio_routing_test PRIVATE -UNDEBUG)
 add_executable(linux_server_receiver_test tests/server_receiver_test.cpp
     ../flutter_app/linux/native/audiobridge_linux.cpp)
 target_include_directories(linux_server_receiver_test PRIVATE ../flutter_app/linux/native)
-target_link_libraries(linux_server_receiver_test PRIVATE audiobridge_linux_server_core)
+target_link_libraries(linux_server_receiver_test PRIVATE audiobridge_linux_server_core openh264_dec)
 target_compile_options(linux_server_receiver_test PRIVATE -UNDEBUG)
 add_executable(linux_mpris_test tests/mpris_test.cpp)
 target_link_libraries(linux_mpris_test PRIVATE audiobridge_linux_server_core)
@@ -224,6 +253,7 @@ install(DIRECTORY "${VOICE_MODEL_DIR}/licenses/" DESTINATION voice-models/licens
 install(FILES "${opus_SOURCE_DIR}/COPYING" DESTINATION licenses RENAME opus-COPYING COMPONENT AudioBridgeRuntime)
 install(FILES "${mbedtls_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME mbedtls-LICENSE COMPONENT AudioBridgeRuntime)
 install(FILES "${webview_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME webview-LICENSE COMPONENT AudioBridgeRuntime)
+install(FILES "${openh264_SOURCE_DIR}/LICENSE" DESTINATION licenses RENAME openh264-LICENSE COMPONENT AudioBridgeRuntime)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" DESTINATION . COMPONENT AudioBridgeRuntime)
 foreach(notice LICENSE ThirdPartyNotices.txt)
     if(EXISTS "${ORT_LICENSE_DIR}/${notice}")

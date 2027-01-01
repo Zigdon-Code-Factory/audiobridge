@@ -32,6 +32,9 @@ struct ServerStats {
     bool kernelTap = false;
     bool captureReady = false;
     bool outputReady = false;
+    bool videoSharingSupported = false; // host supports window/display capture
+    bool videoSharing = false;          // Admin devices may watch windows/displays
+    bool remoteControl = false;     // Admin devices may control the watched window
     bool localMic = false;          // passthrough capture is running
     bool localMicEnabled = false;   // user turned passthrough on (may be waiting for the device)
     std::wstring localMicId;
@@ -109,6 +112,8 @@ public:
     // Returns an empty string when applied, otherwise a user-facing reason.
     using LocalMicCallback = std::function<std::string(const std::string&, bool selectOnly)>;
     void setLocalMicCallback(LocalMicCallback cb) { onLocalMic_ = cb; }
+    void setVideoSharingCallback(std::function<bool(bool)> cb) { onVideoSharing_ = std::move(cb); }
+    void setRemoteControlCallback(std::function<bool(bool)> cb) { onRemoteControl_ = std::move(cb); }
     void setCaptureModeCallback(CaptureModeCallback cb) { onCaptureMode_ = cb; }
     void setTickCallback(TickCallback cb) { tickTimer_.setCallback(std::move(cb)); }
     void setVoiceChangeCallback(VoiceChangeCallback cb) { onVoiceChange_ = cb; }
@@ -168,6 +173,8 @@ private:
     DeviceChangeCallback onDeviceChange_;
     DeviceChangeCallback onOutDeviceChange_;
     LocalMicCallback onLocalMic_;
+    std::function<bool(bool)> onVideoSharing_;  // false: not saved
+    std::function<bool(bool)> onRemoteControl_; // false: not saved
     CaptureModeCallback onCaptureMode_;
     GuiTickTimer tickTimer_;
     VoiceChangeCallback onVoiceChange_;

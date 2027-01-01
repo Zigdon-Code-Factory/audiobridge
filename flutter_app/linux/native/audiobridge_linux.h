@@ -68,6 +68,35 @@ double ab_get_rtt(void);
 bool ab_is_connected(void);
 bool ab_is_dtls_active(void);
 
+// --- Window/Display Video & Remote Input ---
+typedef void (*ab_video_frame_ready_handler)(void);
+void ab_set_video_frame_ready_handler(ab_video_frame_ready_handler handler);
+
+typedef struct {
+    uint64_t rendered;
+    uint64_t bytes;
+    uint32_t recoveries;
+    double host_ms;
+    double decode_ms;
+    double idle_ms;
+    double rtt_ms;
+} ab_video_stats;
+
+// Copies/swaps the latest decoded RGBA8888 frame into a stable buffer and outputs its
+// pointer and dimensions. The returned buffer remains valid until the next call.
+bool ab_video_copy_frame(const uint8_t** buffer, uint32_t* width, uint32_t* height);
+
+bool ab_send_video_request(int32_t op, int32_t quality, int32_t fps, int32_t keep,
+                           int32_t kind, uint32_t source, uint32_t stream);
+void ab_stop_video(void);
+// kind 0: movement (a, b), 1: scrolling (a, b), 2: button a, pressed when b != 0.
+void ab_video_mouse(int32_t kind, int32_t a, int32_t b);
+void ab_video_gamepad(bool connected, uint16_t buttons, uint8_t left_trigger,
+                      uint8_t right_trigger, int16_t left_x, int16_t left_y,
+                      int16_t right_x, int16_t right_y);
+void ab_input_tick(void);
+ab_video_stats ab_get_video_stats(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -5,7 +5,7 @@ network, and can send a receiver's microphone back to the computer. Audio and
 control traffic use authenticated, encrypted DTLS over UDP. Up to eight
 receivers can listen independently; their playback is not sample-synchronized.
 
-**Current release: [0.3.3](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.3)** (Android build 19).
+**Current release: [0.4.0](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0)** (Android build 20).
 Download the complete archive for your platform from the
 [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest).
 Check its SHA-256 against the release's `SHA256SUMS.txt` before installation.
@@ -17,11 +17,11 @@ audio and optionally returns a microphone. Install them separately.
 
 | Platform | Server | Client |
 | --- | --- | --- |
-| Windows x64 | `AudioBridge-Server-Windows-x64.zip` · [setup](SERVER_GETTING_STARTED.md#windows) | No native Windows client yet |
-| Android | — | `AudioBridge-Client-Android.apk` · [setup](GETTING_STARTED.md#android) |
-| iPhone/iPad | — | [Build with Xcode](GETTING_STARTED.md#iphone-and-ipad); no signed IPA published |
-| macOS Apple Silicon | `AudioBridge-Server-macOS-arm64.tar.gz` · [setup](SERVER_GETTING_STARTED.md#macos) | `AudioBridge-Client-macOS-arm64.zip` · [setup](GETTING_STARTED.md#macos) |
-| Linux x64 | `audiobridge-server-<distro>-x64.tar.gz` · [setup](SERVER_GETTING_STARTED.md#linux) | `audiobridge-client-<distro>-x64.tar.gz` · [setup](GETTING_STARTED.md#linux) |
+| Windows x64 | `AudioBridge-Server-Windows-x64.zip` · [setup](SERVER_GETTING_STARTED.md#windows) (audio, window video, mouse & virtual gamepad) | No native Windows client yet |
+| Android | — | `AudioBridge-Client-Android.apk` · [setup](GETTING_STARTED.md#android) (audio, window viewer, touchpad & gamepad) |
+| iPhone/iPad | — | [Build with Xcode](GETTING_STARTED.md#iphone-and-ipad); no signed IPA published (audio, window viewer, touchpad & gamepad) |
+| macOS Apple Silicon | `AudioBridge-Server-macOS-arm64.tar.gz` · [setup](SERVER_GETTING_STARTED.md#macos) (audio, window video & mouse control) | `AudioBridge-Client-macOS-arm64.zip` · [setup](GETTING_STARTED.md#macos) (audio, window viewer, mouse/touchpad & gamepad) |
+| Linux x64 | `audiobridge-server-<distro>-x64.tar.gz` · [setup](SERVER_GETTING_STARTED.md#linux) (audio, X11 window video, mouse & uinput gamepad) | `audiobridge-client-<distro>-x64.tar.gz` · [setup](GETTING_STARTED.md#linux) (audio, window viewer, mouse/touchpad & gamepad) |
 
 For Linux, replace `<distro>` with `arch`, `debian-12`, or `ubuntu-24.04`.
 An optional `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` bundle requires
@@ -63,10 +63,69 @@ installation and first pairing, audio, microphone return and troubleshooting:
 
 Windows and Linux servers offer **Audio I/O**, **Audio Processing** and
 **Devices** controls, selectable local PC microphone passthrough, voice cleanup,
-gate, low cut, makeup gain and mic-check recordings. They grant **Read only**
+gate, low cut, makeup gain and mic-check recordings. Servers grant **Read only**
 access by default; only the desktop owner can grant a paired client **Admin**
-access to supported PC settings and media controls. The macOS server has a
-smaller CoreAudio feature set and does not yet have those DSP/admin controls.
+access to supported PC settings, media controls, window viewing, and remote
+input. The macOS server uses CoreAudio without the Windows/Linux voice-cleanup
+DSP stack, while supporting Admin/Read-only device permissions, window/display
+streaming, and remote mouse control.
+
+### Watch a PC window (Windows, Linux & macOS servers; Android, iOS, macOS & Linux clients)
+
+Grant the client **Admin** on the server, keep **Video sharing** on in the main
+server window (you can flip it off anytime to immediately stop active streams
+and block window sharing), connect, and select **Watch a PC window**. Pick a
+window or display, then switch with the bar below the picture;
+PC audio keeps playing throughout. On mobile clients, full screen rotates to
+suit the picture; on all clients, a double tap fills the screen, pinching zooms,
+and the options menu holds quality, frame rate, **Keep in view**, and a live
+latency readout.
+
+- 30, 60, 90 or 120 fps is remembered for each quality, and all these options
+  separately for each server. Rates above the client screen's refresh rate are
+  not offered. A window can never be faster than its app draws or the monitor it
+  is on refreshes, so use a 120 Hz or faster monitor for 90 and 120.
+- For a Discord stream, pop it out into its own window on the computer and pick that.
+- Choosing a minimized window opens it on the server without taking keyboard focus.
+  A Mac server does not list minimized windows; open them on the Mac first.
+- Browsers and Discord may stop drawing while completely covered by other
+  windows. The app then offers **Show on PC**. To prevent it, choose **Keep in
+  view** in the options menu: while watched, the window stays on top, optionally
+  on another display, and reopens if minimized. It returns to its place afterwards.
+- Protected video (many paid streaming services) appears black.
+- **Linux server:** window and display capture uses X11 (XComposite/XRandR/XFixes)
+  and EWMH window controls for Keep-in-view. Log in to an X11 session for all of
+  it. In a Wayland session only programs running through XWayland are listed,
+  displays are not offered, and the mouse cannot be controlled.
+- **macOS server:** window and display capture uses ScreenCaptureKit with
+  hardware VideoToolbox encoding and requires granting **Screen Recording**
+  permission in System Settings → Privacy & Security.
+
+**Mouse and controller.** On the server, turn on **Devices → Allow remote
+control** (off by default). Then:
+
+- The mouse button above the picture enables touchpad/mouse control: slide to
+  move, tap to click, tap and slide to drag. With two fingers, tap to
+  right-click, slide to scroll, or pinch to zoom. Three fingers middle-click. On
+  macOS and Linux clients, a real mouse over the picture moves, clicks and
+  scrolls directly, and Esc leaves full screen. The pointer stays inside the
+  watched window, and a click never lands in another window covering it.
+- A game controller connected to an Android, iOS, macOS, or Linux client by USB
+  or Bluetooth appears on the server as a virtual Xbox 360-style controller while
+  you watch. Vibration is not passed on.
+  - **Windows server:** requires the
+    [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) on the PC
+    (also used by Sunshine and similar programs). Programs running as
+    administrator ignore remote input, a Windows restriction.
+  - **Linux server:** uses XTest for mouse input and `/dev/uinput` for virtual
+    game controllers. Your user needs access to `/dev/uinput`; see the
+    [Linux server guide](linux/README.md).
+  - **macOS server:** uses CoreGraphics for remote mouse input and requires
+    **Accessibility** permission in System Settings → Privacy & Security (also
+    used for Keep-in-view). Virtual game controller emulation is not supported on
+    macOS servers because macOS does not provide a built-in user-space virtual
+    gamepad driver.
+- Menus that open outside a window only show when you watch the whole display.
 
 ## Updates
 
@@ -75,7 +134,7 @@ smaller CoreAudio feature set and does not yet have those DSP/admin controls.
   `audiobridge-server.exe` instead of `audiobridge.exe`, and update shortcuts.
   Later updates can use **App updates**.
 - **Android:** **App updates** or install the new APK over the older one.
-  The 0.3.3 release also publishes the identical legacy-named
+  The 0.4.0 release also publishes the identical legacy-named
   `AudioBridge-Android.apk` for older updaters.
 - **Linux server:** official portable CPU bundles support **App updates**;
   GPU/custom bundles, package-managed installs and Linux clients update manually.
@@ -97,15 +156,10 @@ publisher instructions.
   [separate virtual-speaker driver](windows/driver/README.md)
 - [Linux server parity](linux/PARITY.md) and [regression tests](tests/README.md)
 
-The 0.3.3 patch fixes PC permission status when Windows/Linux server windows
-are minimized; the fix was tested on a physical Pixel 7 Pro. See the
-[0.3.3 release notes](RELEASE_NOTES.md).
+AudioBridge 0.4.0 adds encrypted window and display video streaming across
+Windows, Linux, and macOS servers and Android, iOS, macOS, and Linux clients,
+a top-level **Video sharing** switch on the server, and optional remote mouse
+and game controller input. See the [0.4.0 release notes](RELEASE_NOTES.md).
 
-The 0.3.3 release rebuild passed 12 Windows native suites, 72 Windows desktop UI
-scenarios, 76 Flutter tests, 8 Android release unit tests, all seven Linux
-client/server CPU/CUDA jobs, the macOS server and client builds, and the iOS
-simulator build. The macOS packages were compiled on a hosted Intel Mac for
-Apple Silicon support and their architectures/version metadata were checked.
-Physical Apple-device audio, Bluetooth hardware, real-GPU inference on Linux,
-notarization, and audible quality remain unverified. See
-[validation history](REVIEW.md) and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.3.3).
+Release validation results are recorded in [validation history](REVIEW.md)
+and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0).

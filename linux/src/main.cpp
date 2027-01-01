@@ -21,6 +21,8 @@
 #include "opus_encoder.h"
 #include "opus_decoder.h"
 #include "network.h"
+#include "window_stream.h"
+#include "remote_input.h"
 #include "gui.h"
 #include "linux_platform.h"
 #include "app_version.h"
@@ -51,6 +53,8 @@ struct AppSettings {
     std::string preferredLocalMic;        // selected endpoint even while passthrough is off
     std::string localMicName;             // display name of the selected PC microphone
     bool preferNativeMic = true;
+    bool videoSharing = true;             // Admin devices may watch windows/displays
+    bool remoteControl = false;           // Admin devices may use the mouse and a controller
     std::string inputDeviceName;   // empty = default
     std::string outputDeviceName;  // empty = default
 };
@@ -93,12 +97,14 @@ static AppSettings loadSettings() {
         else if (key == "local_mic_name") s.localMicName = val;
         else if (key == "local_mic_preferred") s.preferredLocalMic = val;
         else if (key == "native_mic") { s.preferNativeMic = (val != "0"); }
+        else if (key == "video_sharing") { s.videoSharing = (val != "0" && val != "false"); }
+        else if (key == "remote_control") { s.remoteControl = (val == "1"); }
         else if (key == "voice") { s.voice = VoiceSettings::parse(val); }
     }
     return s;
 }
 
-static void saveSettings(const AppSettings& s) {
+static bool saveSettings(const AppSettings& s) {
     std::ostringstream file;
     file << "# AudioBridge settings\n";
     file << "jitter=" << s.jitterBufferMs << "\n";
@@ -114,8 +120,12 @@ static void saveSettings(const AppSettings& s) {
     file << "local_mic_name=" << name << "\n";
     file << "local_mic_preferred=" << s.preferredLocalMic << "\n";
     file << "native_mic=" << (s.preferNativeMic ? "1" : "0") << "\n";
+    file << "video_sharing=" << (s.videoSharing ? "1" : "0") << "\n";
+    file << "remote_control=" << (s.remoteControl ? "1" : "0") << "\n";
     file << "voice=" << s.voice.serialize() << "\n";
-    if (!LinuxPlatform::atomicWrite(getSettingsPath(), file.str())) logPrintf("[SETTINGS] Save failed\n");
+    if (LinuxPlatform::atomicWrite(getSettingsPath(), file.str())) return true;
+    logPrintf("[SETTINGS] Save failed\n");
+    return false;
 }
 
 
@@ -359,6 +369,58 @@ int main(int argc,char** argv) {
             mediaWakeCv.notify_one();
         }
     );
+
+    // Declared after network and gui: they stop before either goes away.
+    const bool windowVideo = WindowStreamHost::supported();
+    WindowStreamHost windowStream(
+        [&](uint64_t session, uint8_t type, const uint8_t* data, size_t length) {
+            return network.sendVideo(session, type, data, length);
+        },
+        [&](const std::string& message) { gui.addLogMessage(message); });
+    windowStream.allow(windowVideo && settings.videoSharing);
+    if (windowVideo)
+        network.setVideoCallback([&](uint64_t session, const std::string& name, const VideoProtocol::Request& request) {
+            windowStream.request(session, name, request);
+        });
+    RemoteInput remoteInput(
+        [&](uint64_t session, uint32_t stream, WindowStreamHost::Target& target) {
+            return windowStream.target(session, stream, target);
+        },
+        [&](uint64_t session, uint32_t stream, const std::string& message) {
+            const auto json = RemoteInput::noticeJson(stream, message);
+            network.sendVideo(session, VideoProtocol::controlType,
+                              reinterpret_cast<const uint8_t*>(json.data()), json.size());
+        },
+        [&](const std::string& message) { gui.addLogMessage(message); });
+    remoteInput.allow(windowVideo && settings.videoSharing && settings.remoteControl);
+    network.setInputCallback([&](uint64_t session, const std::string& name, const InputProtocol::State& state) {
+        remoteInput.receive(session, name, state);
+    });
+    network.setSessionEndCallback([&](uint64_t session) { remoteInput.end(session); });
+    gui.setVideoSharingCallback([&](bool allowed) {
+        settings.videoSharing = allowed;
+        const bool saved = saveSettings(settings);
+        // Never leave it on without a record; switching it off always takes effect.
+        if (allowed && !saved) settings.videoSharing = false;
+        const bool active = windowVideo && settings.videoSharing;
+        windowStream.allow(active);
+        remoteInput.allow(active && settings.remoteControl);
+        permissionStateDirty = true;
+        gui.addLogMessage(!saved ? "The video sharing setting could not be saved"
+                          : active ? "Video sharing is on for Admin devices" : "Video sharing is off");
+        return saved;
+    });
+    gui.setRemoteControlCallback([&](bool allowed) {
+        settings.remoteControl = allowed;
+        const bool saved = saveSettings(settings);
+        // Never leave it on without a record; switching it off always takes effect.
+        if (allowed && !saved) settings.remoteControl = false;
+        remoteInput.allow(windowVideo && settings.videoSharing && settings.remoteControl);
+        permissionStateDirty = true;
+        gui.addLogMessage(!saved ? "The remote control setting could not be saved"
+                          : allowed ? "Remote control is allowed for Admin devices" : "Remote control is off");
+        return saved;
+    });
 
     if (!network.initialize(computerName,smoke?0:4011,smoke?0:4012)) {
         fprintf(stderr, "%s\n", "Failed to initialize network");
@@ -835,6 +897,8 @@ int main(int argc,char** argv) {
             ",\"loopback\":" + (loopbackMode ? "true" : "false") + ",\"captureReady\":" + (capture.isRunning() ? "true" : "false") +
             ",\"outputReady\":" + ((useVirtualMic.load() ? virtualMic.status() == VirtualMicrophone::State::Ready : render.isRunning()) ? "true" : "false") +
             ",\"voiceReady\":" + (voiceReady ? "true" : "false") +
+            ",\"windowVideo\":" + (windowVideo && settings.videoSharing ? "true" : "false") +
+            ",\"windowInput\":" + (windowVideo && settings.videoSharing && settings.remoteControl ? "true" : "false") +
             ",\"localMicEnabled\":" + (settings.localMicSource != "off" ? "true" : "false") +
             ",\"localMicRunning\":" + (localMic && localMic->isRunning() && !localMic->hasFailed() ? "true" : "false") +
             ",\"localMicAvailable\":" + (input != localInputs.end() ? "true" : "false") +
@@ -1053,6 +1117,9 @@ int main(int argc,char** argv) {
         }
         stats.localMicEnabled = settings.localMicSource != "off";
         stats.localMic = localMic != nullptr;
+        stats.videoSharingSupported = windowVideo;
+        stats.videoSharing = settings.videoSharing;
+        stats.remoteControl = settings.remoteControl;
         stats.localMicId = utf8ToWide(selectedLocalMic());
         stats.localMicName = settings.localMicName;
         stats.localMicError = localMic ? std::string() : localMicError;
@@ -1120,6 +1187,8 @@ int main(int argc,char** argv) {
     mediaWakeCv.notify_one();
     mediaInfoThread.join();
     capture.stop();
+    remoteInput.stop();
+    windowStream.stop();
     network.shutdown();
     closeLocalMic();
     voiceEffects.stop();

@@ -1,8 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridgeServer VERSION 0.3.3 LANGUAGES C CXX)
+project(AudioBridgeServer VERSION 0.4.0 LANGUAGES C CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OBJCXX_STANDARD 17)
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+
+option(AUDIOBRIDGE_BUILD_TESTS "Build macOS server unit tests" OFF)
 
 include(FetchContent)
 
@@ -47,6 +51,15 @@ set(WEBVIEW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(webview)
 
+set(MAC_OBJCXX_SOURCES
+    src/h264_encoder.mm
+    src/window_stream.mm
+    src/remote_input.mm
+)
+set_source_files_properties(${MAC_OBJCXX_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc"
+)
+
 add_executable(audiobridge-server
     src/main.cpp
     src/audio_capture.cpp
@@ -55,6 +68,7 @@ add_executable(audiobridge-server
     src/opus_decoder.cpp
     src/network.cpp
     src/gui.cpp
+    ${MAC_OBJCXX_SOURCES}
     ../common/dtls_session.cpp
 )
 
@@ -74,8 +88,51 @@ target_link_libraries(audiobridge-server PRIVATE
     "-framework CoreAudio"
     "-framework AudioToolbox"
     "-framework CoreFoundation"
+    "-weak_framework ScreenCaptureKit"
+    "-framework VideoToolbox"
+    "-framework CoreMedia"
+    "-framework CoreVideo"
+    "-framework CoreGraphics"
+    "-framework ApplicationServices"
+    "-framework AppKit"
+    "-framework Foundation"
 )
 
 target_compile_definitions(audiobridge-server PRIVATE
     NOMINMAX
 )
+
+if(AUDIOBRIDGE_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(video_protocol_test ../tests/video_protocol_test.cpp)
+    target_include_directories(video_protocol_test PRIVATE ../common)
+    target_compile_options(video_protocol_test PRIVATE -UNDEBUG)
+    add_test(NAME video_protocol_test COMMAND video_protocol_test)
+
+    add_executable(input_protocol_test ../tests/input_protocol_test.cpp)
+    target_include_directories(input_protocol_test PRIVATE ../common)
+    target_compile_options(input_protocol_test PRIVATE -UNDEBUG)
+    add_test(NAME input_protocol_test COMMAND input_protocol_test)
+
+    set_source_files_properties(tests/h264_encoder_test.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    add_executable(h264_encoder_test
+        tests/h264_encoder_test.mm
+        src/h264_encoder.mm
+        src/window_stream.mm
+        src/remote_input.mm
+    )
+    target_include_directories(h264_encoder_test PRIVATE ../common src)
+    target_compile_options(h264_encoder_test PRIVATE -UNDEBUG)
+    target_link_libraries(h264_encoder_test PRIVATE
+        "-weak_framework ScreenCaptureKit"
+        "-framework VideoToolbox"
+        "-framework CoreMedia"
+        "-framework CoreVideo"
+        "-framework CoreGraphics"
+        "-framework ApplicationServices"
+        "-framework AppKit"
+        "-framework Foundation"
+    )
+    add_test(NAME h264_encoder_test COMMAND h264_encoder_test)
+endif()

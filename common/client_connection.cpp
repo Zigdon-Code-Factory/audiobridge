@@ -108,7 +108,8 @@ std::string ClientConnection::connectWithGeneration(const char* serverIp, int se
     serverAddr_.sin_family = AF_INET;
     serverAddr_.sin_port = htons(static_cast<uint16_t>(serverPort));
     if (!serverIp || inet_pton(AF_INET, serverIp, &serverAddr_.sin_addr) != 1) return fail("error|invalid_ip");
-    int sockBufBytes = 262144, tos = 0xB8; // DSCP EF for Wi-Fi WMM voice priority
+    // Room for a video keyframe burst while the receive thread is busy.
+    int sockBufBytes = 1048576, tos = 0xB8; // DSCP EF for Wi-Fi WMM voice priority
     setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&sockBufBytes), sizeof(sockBufBytes));
     setsockopt(socket_, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sockBufBytes), sizeof(sockBufBytes));
     setsockopt(socket_, IPPROTO_IP, IP_TOS, reinterpret_cast<const char*>(&tos), sizeof(tos));
@@ -289,6 +290,19 @@ bool ClientConnection::sendDesktopControl(uint32_t request, uint32_t revision, u
     return sendFramedPacket(RemoteControl::requestType, payload, static_cast<uint16_t>(RemoteControl::requestSize));
 }
 
+bool ClientConnection::sendVideoRequest(const VideoProtocol::Request& request) {
+    if (!connected_) return false;
+    uint8_t payload[VideoProtocol::requestSize];
+    VideoProtocol::encode(request, payload);
+    return sendFramedPacket(VideoProtocol::controlType, payload, static_cast<uint16_t>(sizeof(payload)));
+}
+
+bool ClientConnection::sendInput(InputProtocol::Sender& input) {
+    uint8_t payload[InputProtocol::packetSize];
+    input.take(payload);
+    return connected_ && sendFramedPacket(InputProtocol::packetType, payload, static_cast<uint16_t>(sizeof(payload)));
+}
+
 void ClientConnection::sendKeepalive() {
     if (!connected_) return;
     sendFramedPacket(PACKET_KEEPALIVE, nullptr, 0);
@@ -435,6 +449,17 @@ void ClientConnection::processPacket(uint64_t generation, const uint8_t* data, i
             if (json.find('\0') == std::string::npos)
                 emitSessionEvent(generation, header.type == PACKET_DESKTOP_STATE ? "onDesktopState" : "onDesktopResult", json.c_str());
         }
+        break;
+
+    case VideoProtocol::controlType:
+        if (payloadLength > 0) {
+            const std::string json(reinterpret_cast<const char*>(payload), payloadLength);
+            if (json.find('\0') == std::string::npos) emitSessionEvent(generation, "onVideoState", json.c_str());
+        }
+        break;
+
+    case VideoProtocol::dataType:
+        host_.onVideoFragment(payload, payloadLength);
         break;
 
     case PACKET_MEDIA_INFO: {

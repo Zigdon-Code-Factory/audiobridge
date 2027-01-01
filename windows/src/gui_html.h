@@ -94,6 +94,28 @@ svg.icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-w
 }
 .pairing-outcome::before { content: '✓ '; }
 .pairing-outcome:empty { display: none; }
+.workspace-heading-actions {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end;
+}
+.video-toggle-pill {
+  display: inline-flex; align-items: center; gap: 9px;
+  border: 1px solid var(--border); background: var(--card);
+  padding: 5px 10px 5px 12px; border-radius: 999px; white-space: nowrap; font-size: 13px;
+  transition: border-color .15s, background .15s;
+}
+.video-toggle-pill:has(#videoSharing:checked) {
+  border-color: #2f5240; background: var(--accent-bg);
+}
+.video-toggle-label {
+  font-size: 13px; font-weight: 500; color: var(--label); cursor: pointer;
+}
+.video-toggle-pill:has(#videoSharing:checked) .video-toggle-label {
+  color: var(--accent);
+}
+.switch-compact { width: 34px; height: 20px; min-width: 34px; }
+.switch-compact::before { width: 12px; height: 12px; top: 3px; left: 3px; }
+.switch-compact:checked::before { transform: translateX(14px); }
+.video-sharing-feedback { margin: -6px 0 10px; text-align: right; }
 .status-pill {
   display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--border); background: var(--card);
@@ -651,6 +673,8 @@ dialog .btn-row { justify-content: flex-end; margin-top: 20px; }
   .workspace-heading { justify-content: space-between; margin-bottom: 6px; }
   .workspace-heading:has(.pairing-outcome:empty) { justify-content: flex-end; }
   .status-pill { padding: 5px 10px; font-size: 12px; }
+  .video-toggle-pill { padding: 4px 8px 4px 10px; font-size: 12px; }
+  .video-toggle-label { font-size: 12px; }
   .session { margin-bottom: 6px; }
   .session-connected { padding: 7px 12px; gap: 2px 14px; }
   .session-metrics { display: none; }
@@ -689,6 +713,8 @@ dialog .btn-row { justify-content: flex-end; margin-top: 20px; }
   .app-header:has(.pairing-shortcut:not([hidden])) .brand { font-size: 0; gap: 0; }
   #manageDevices, .pairing-shortcut { font-size: 12px; padding: 5px 9px; }
   .workspace { padding: 12px 14px; }
+  .workspace-heading { flex-wrap: wrap; gap: 8px; }
+  .workspace-heading-actions { margin-left: auto; }
   .session-connected { grid-template-columns: 1fr; gap: 10px; }
   .noise-subgrid, .tuning-grid, .tuning-top-row { grid-template-columns: 1fr; gap: 12px; }
   .preview-actions, .notice, .footer { flex-wrap: wrap; }
@@ -705,7 +731,8 @@ dialog .btn-row { justify-content: flex-end; margin-top: 20px; }
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><symbol id="icon-wave" viewBox="0 0 24 24"><path d="M3 10v4m5-8v12m4-15v18m4-15v12m5-8v4"/></symbol><symbol id="icon-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol><symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></symbol><symbol id="icon-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></symbol><symbol id="icon-route" viewBox="0 0 24 24"><path d="M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4"/></symbol><symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol></svg>
 <header class="app-header"><div class="app-header-inner"><div class="brand"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg></span>AudioBridge Server</div><div class="header-note"><svg class="icon" aria-hidden="true" style="width:13px;height:13px"><use href="#icon-lock"/></svg><span>Local LAN · Windows desktop</span></div><button class="btn" id="manageDevices">Devices &amp; access</button><button class="btn pairing-shortcut" id="reviewPairing" aria-label="Review pending pairing request" hidden>Review pairing</button></div></header>
 <main class="workspace">
-<div class="workspace-heading"><div><h1>Audio workspace</h1><p class="subtitle">Your PC's sound. Your phone's freedom.</p></div><p class="pairing-outcome" id="pairingOutcome" role="status"></p><div class="status-pill" role="status"><span class="status-dot" id="statusDot"></span><span id="statusText" tabindex="-1">Ready to connect</span></div></div>
+<div class="workspace-heading"><div><h1>Audio workspace</h1><p class="subtitle">Your PC's sound. Your phone's freedom.</p></div><p class="pairing-outcome" id="pairingOutcome" role="status"></p><div class="workspace-heading-actions"><div class="video-toggle-pill" id="videoSharingWrap" title="Share PC windows and displays with Admin devices. Turn off to stop active streams immediately." hidden><label class="video-toggle-label" for="videoSharing">Video sharing</label><input class="switch switch-compact" type="checkbox" role="switch" id="videoSharing"></div><div class="status-pill" role="status"><span class="status-dot" id="statusDot"></span><span id="statusText" tabindex="-1">Ready to connect</span></div></div></div>
+<p class="local-feedback video-sharing-feedback" id="videoSharingFeedback" role="status" hidden></p>
 <section class="pair-request" id="pairRequestCard" style="display:none" aria-label="Pairing request" role="alert"><details id="pairDetails" open><summary><span id="pairingSummaryText">Pairing request · review codes</span></summary><div class="pair-content"><div><div class="eyebrow">New connection request</div><div class="pair-name" id="pairRequestName"></div><div class="pair-id" id="pairRequestId"></div><p>Compare with your phone. Only approve if both codes match.</p><p class="pair-consent">New devices start <strong>Read only</strong>: listen and use their own phone controls and mic. Grant PC settings and media control separately in <strong>Devices</strong>.</p><p class="local-feedback" id="pairingFeedback" role="status" hidden></p></div><div><div class="pair-code" id="pairCode"></div><div class="btn-row"><button class="btn primary" id="btnApprove">Codes match · approve</button><button class="btn" id="btnDeny">Deny</button></div></div></div></details></section>
 <div class="notice warning" id="bridgeNotice" role="alert" hidden><div><h2>Desktop controls are disconnected</h2><p>Current connection status is unavailable. Audio may still be running. Controls will return when the desktop responds.</p></div><button class="btn" id="retryBridge">Retry</button></div><div class="notice error" id="operationNotice" role="alert" hidden><div><p id="operationMessage"></p><div class="operation-links" id="operationLinks"></div></div><button class="btn" id="dismissOperationError">Hide summary</button></div>
 <section class="session" id="sessionOverview" aria-label="Connection overview"><div class="session-connected" id="connectedInfo" style="display:none"><div class="session-identity"><div class="session-name"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg><span id="clientInfo"></span></div><div class="session-meta"><span id="clientAddress"></span><span class="encryption-badge" id="sessionSecurity"></span></div><div class="session-meta" id="micOwnerLabel"></div></div><div class="session-meters"><div class="level-row"><span class="level-label">PC audio</span><div class="level-bar" role="meter" aria-label="PC audio level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="sendMeter"><div class="level-fill" id="sendLevelFill"></div></div></div><div class="level-row"><span class="level-label" title="Incoming phone audio, not proof of delivery to a calling app">Mic received</span><div class="level-bar" role="meter" aria-label="Phone microphone received level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="recvMeter"><div class="level-fill" id="recvLevelFill"></div></div></div></div><div class="session-metrics"><div><span class="metric-value" id="rttValue">—</span><span class="metric-label">Network RTT</span></div><div><span class="metric-value" id="micLatencyValue">—</span><span class="metric-label" title="Input latency from microphone (local or phone) to post-processed audio">Mic → DSP</span></div><div><span class="metric-value" id="uptimeValue">—</span><span class="metric-label">Session time</span></div></div></div><div class="session-empty" id="disconnectedInfo"><div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-phone"/></svg></div><div><h2>Let's connect your phone</h2><p>Use the same Wi-Fi, open AudioBridge on your phone, and select this PC. Then compare the pairing codes.</p><div class="server-info" id="serverInfo">Finding your server…</div><details class="discovery-help"><summary>Can’t find this PC?</summary><ol><li>Connect both devices to the same local network; guest Wi-Fi may isolate them.</li><li>Rescan in the phone app and allow AudioBridge through Windows Firewall on your private network.</li><li>If a VPN blocks local devices, allow local network access. Keep pairing-code verification enabled.</li></ol></details></div></div></section>
@@ -751,13 +778,13 @@ std::string(R"html(<details class="voice-drawer" id="voiceModelDrawer"><summary>
 
 <details class="major-section peers-panel" id="devicesSection">
 <summary class="major-summary" id="pairedDevicesSummary"><div class="major-lead"><span class="major-num">03</span><div class="major-heading-wrap"><div class="major-title-row"><h2>Devices</h2><span class="peer-count" id="peerCount">0</span></div><span class="major-live-summary" id="devicesSectionSummary">No paired devices yet · Ready to pair</span></div></div><span class="section-badge" id="devicesSectionBadge" data-kind="off">Waiting</span></summary>
-<div class="major-body"><p id="peerRoleHelp">Read only: listen and use local phone controls. Admin: also change PC audio settings and PC media playback. Only this desktop can change permissions. New and existing pairings default to Read only.</p><p id="devicesOutcome" class="device-outcome" role="status"></p><div id="peerList"><p class="empty-copy">No paired devices yet. Connect your phone to get started.</p></div></div>
+<div class="major-body"><p id="peerRoleHelp">Read only: listen and use local phone controls. Admin: also change PC audio settings and PC media playback. Only this desktop can change permissions. New and existing pairings default to Read only.</p><p id="devicesOutcome" class="device-outcome" role="status"></p><div id="remoteControlRow" hidden><div class="effect"><div><label class="effect-name" for="remoteControl">Allow remote control</label><p class="effect-description" id="remoteControlHelp">Admin devices that watch a window can also use the mouse in it and connect a game controller. Off: they can only watch. Controllers need the ViGEmBus driver.</p></div><input class="switch" type="checkbox" role="switch" id="remoteControl" aria-describedby="remoteControlHelp"></div><p class="local-feedback" id="remoteControlFeedback" role="status" hidden></p></div><div id="peerList"><p class="empty-copy">No paired devices yet. Connect your phone to get started.</p></div></div>
 </details>
 </div></fieldset>
 <details class="diagnostics"><summary><span>Connection diagnostics</span><span class="summary-info">Activity &amp; transport</span></summary><div class="details-content"><div class="stats-row" id="statsRow1">No stream activity yet.</div><div class="stats-row" id="statsRow2"></div><div class="log-container" id="logContainer" tabindex="0" role="region" aria-label="Connection activity log"><div>Waiting for events…</div></div></div></details>
-<dialog id="appUpdatesDialog" aria-labelledby="appUpdatesTitle"><h2 id="appUpdatesTitle">App updates</h2><p id="installedVersion">Installed: 0.3.3</p><p id="updateMessage" role="status" tabindex="-1">Check the official GitHub release for a newer version.</p><progress id="updateProgress" max="1" value="0" aria-label="Update download progress" hidden></progress><p>Your pairings and settings are kept. This updates Windows only; your phone has its own update button.</p><div class="btn-row"><button class="btn" id="closeAppUpdates">Close</button><button class="btn primary" id="checkAppUpdates">Check for updates</button><button class="btn primary" id="installAppUpdate" hidden>Update now</button></div></dialog>
+<dialog id="appUpdatesDialog" aria-labelledby="appUpdatesTitle"><h2 id="appUpdatesTitle">App updates</h2><p id="installedVersion">Installed: 0.4.0</p><p id="updateMessage" role="status" tabindex="-1">Check the official GitHub release for a newer version.</p><progress id="updateProgress" max="1" value="0" aria-label="Update download progress" hidden></progress><p>Your pairings and settings are kept. This updates Windows only; your phone has its own update button.</p><div class="btn-row"><button class="btn" id="closeAppUpdates">Close</button><button class="btn primary" id="checkAppUpdates">Check for updates</button><button class="btn primary" id="installAppUpdate" hidden>Update now</button></div></dialog>
 <dialog id="confirmAppUpdateDialog" aria-labelledby="confirmAppUpdateTitle"><h2 id="confirmAppUpdateTitle">Install AudioBridge Server update?</h2><p>The complete Windows release is downloaded from the official GitHub repository and verified before installation. Audio will stop and AudioBridge Server will restart. Your pairings, preferences and installed drivers are not removed.</p><div class="btn-row"><button class="btn" id="cancelAppUpdate" autofocus>Not now</button><button class="btn primary" id="confirmAppUpdate">Download and restart</button></div></dialog>
-<footer class="footer"><div class="footer-left"><span>AudioBridge Server / Windows 0.3.3</span><span aria-hidden="true">·</span><button class="btn" id="openAppUpdates">App updates</button></div><span>Processed on your PC. Recordings stay in memory.</span></footer>
+<footer class="footer"><div class="footer-left"><span>AudioBridge Server / Windows 0.4.0</span><span aria-hidden="true">·</span><button class="btn" id="openAppUpdates">App updates</button></div><span>Processed on your PC. Recordings stay in memory.</span></footer>
 </main>
 <aside class="recording-strip" id="recordingStrip" aria-label="Recording controls" hidden><div><strong id="recordingStripTitle">Recording phone microphone</strong><p id="recordingStripStatus">Recording stops at 10 seconds.</p></div><button class="btn danger" id="persistentStop">Stop recording</button></aside>
 <dialog id="micSetupDialog" aria-labelledby="micSetupTitle"><h2 id="micSetupTitle">Set up your phone as a PC microphone</h2><p>For calling apps, install a virtual microphone on this PC. Playing to ordinary speakers is still possible without one.</p><ol><li>Get <strong>VB-CABLE</strong> from VB-Audio’s official download page. Follow its Windows installation instructions and restart if prompted.</li><li>Relaunch AudioBridge Server, then choose <strong>CABLE Input</strong> under Microphone destination.</li><li>Choose <strong>CABLE Output</strong> as the microphone in your calling app. Enable your phone mic and check its level.</li></ol><p>Already have the AudioBridge microphone driver and service installed? Choose <strong>AudioBridge Microphone</strong> in both apps instead. An unavailable entry is not ready for use.</p><p class="local-feedback" id="setupOpenError" role="status" hidden></p><div class="btn-row"><button class="btn primary" id="openCableDownload">Open official VB-CABLE page</button><button class="btn" id="closeMicSetup" autofocus>Done</button></div></dialog>
@@ -780,7 +807,7 @@ var operationRequests = {};
 var operationExpectations = {};
 var confirmedCaptureMode = 'loopback';
 var confirmedState = null;
-var feedbackIds = {routing:'routingFeedback', localMic:'localMicFeedback', output:'outputFeedback', transport:'transportFeedback', settings:'settingsFeedback', recording:'recordingFeedback', clip:'clipFeedback', playback:'clipFeedback', pairing:'pairingFeedback'};
+var feedbackIds = {routing:'routingFeedback', localMic:'localMicFeedback', output:'outputFeedback', transport:'transportFeedback', settings:'settingsFeedback', recording:'recordingFeedback', clip:'clipFeedback', playback:'clipFeedback', pairing:'pairingFeedback', videoSharing:'videoSharingFeedback', remoteControl:'remoteControlFeedback'};
 function setText(id, value) {
     var element = document.getElementById(id);
     if (element && element.textContent !== value) element.textContent = value;
@@ -800,7 +827,7 @@ var taskRecovery = {
     routing:['PC audio','routing','deviceSelect'], localMic:['PC microphone','routing','localMic'], output:['Phone microphone','routing','outDeviceSelect'],
     transport:['Stream tuning','routing','jitterSlider'], settings:['Audio Processing','microphone','voiceNoise'],
     recording:['Recording','microphone','voiceRecord'], clip:['Sample playback','microphone','voiceSource'],
-    playback:['Sample playback','microphone','voiceSource'], pairing:['Pairing request',null,'btnApprove']
+    playback:['Sample playback','microphone','voiceSource'], videoSharing:['Video sharing',null,'videoSharing'], remoteControl:['Remote control','routing','remoteControl'], pairing:['Pairing request',null,'btnApprove']
 };
 function revealTask(key) {
     var task = taskRecovery[key];
@@ -809,6 +836,7 @@ function revealTask(key) {
 )html") +
 std::string(R"html(    if (task[1] === 'microphone') { var vc = document.getElementById('voiceCard'); if (vc) vc.open = true; }
     if (key === 'transport') document.querySelector('.stream-panel').open = true;
+    if (key === 'remoteControl') document.getElementById('devicesSection').open = true;
     if (key === 'pairing') document.getElementById('pairDetails').open = true;
     var target = document.getElementById(task[2]);
     target.focus();
@@ -996,6 +1024,14 @@ std::string(R"html(        if (receipt && receipt.error) localMicFailure = recei
     state => !!state.localMicEnabled === (source !== 'off') && (source === 'off' || (!!state.localMic && state.localMicId === source)));
 }
 document.getElementById('localMic').addEventListener('change', changeLocalMic);
+document.getElementById('videoSharing').addEventListener('change', function() {
+    var allowed = this.checked;
+    invokeBridge('videoSharing', () => window._setVideoSharing(allowed ? 1 : 0), allowed ? 'Video sharing could not be turned on. Please try again.' : 'Video sharing is off for now, but that could not be saved. After a restart it may be on again.', state => state.videoSharing === allowed);
+});
+document.getElementById('remoteControl').addEventListener('change', function() {
+    var allowed = this.checked;
+    invokeBridge('remoteControl', () => window._setRemoteControl(allowed ? 1 : 0), allowed ? 'Remote control could not be allowed. Please try again.' : 'Remote control is off for now, but that could not be saved. After a restart it is allowed again.', state => state.remoteControl === allowed);
+});
 document.getElementById('localInput').addEventListener('change', function() {
     if (document.getElementById('localMic').checked) changeLocalMic();
     else {
@@ -1877,6 +1913,11 @@ function updateVoice(s) {
     if ((voiceRevision !== voice.revision || switchToOriginal) && !voice.recording) { voiceRevision = voice.revision; voiceLoadClip(); }
 }
 function reconcileControls(s) {
+    // Only servers that stream windows report these.
+    document.getElementById('videoSharingWrap').hidden = typeof s.videoSharing !== 'boolean';
+    document.getElementById('videoSharing').checked = !!s.videoSharing;
+    document.getElementById('remoteControlRow').hidden = typeof s.remoteControl !== 'boolean';
+    document.getElementById('remoteControl').checked = !!s.remoteControl;
     if (s.localInputs) {
         var source = document.getElementById('localInput');
 )html") +
@@ -1949,6 +1990,7 @@ async function tick() {
         setText('effectsUnavailableDescription', 'Saved preferences below are inactive. Unprocessed microphone audio is sent to the destination.');
         document.getElementById('bridgeNotice').hidden = true;
         document.getElementById('workspaceControls').disabled = false;
+        document.getElementById('videoSharing').disabled = false;
         document.getElementById('btnApprove').disabled = false;
         document.getElementById('btnDeny').disabled = false;
         document.getElementById('sessionOverview').hidden = false;
@@ -1961,9 +2003,10 @@ async function tick() {
         updatePairRequest(s.pairRequest);
         updatePeers(s.peers, s.connected ? s.clientName : '');
         updateLogs(s.logs);
-        if (!operationPending.routing && !operationPending.localMic && !operationPending.output && !operationPending.transport) reconcileControls(s);
+        if (!operationPending.routing && !operationPending.localMic && !operationPending.output && !operationPending.transport && !operationPending.videoSharing && !operationPending.remoteControl) reconcileControls(s);
     } catch(error) {
         bridgeFailed = true;
+        document.getElementById('videoSharing').disabled = true;
         document.getElementById('persistentStop').disabled = true;
         document.getElementById('voiceRecord').disabled = true;
         document.getElementById('voiceRecord').setAttribute('aria-disabled', 'true');

@@ -12,9 +12,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -23,6 +25,8 @@
 #include "client_log.h"
 #include "client_mic.h"
 #include "client_playback.h"
+#include "input_protocol.h"
+#include "video_protocol.h"
 
 using abclient::MIC_CHANNELS;
 using abclient::PLAYBACK_CHANNELS;
@@ -43,6 +47,7 @@ static void macLog(abclient::LogLevel level, const char* message) {
 // --- Events to Dart ---
 
 static std::atomic<ab_event_handler> g_eventHandler{nullptr};
+static std::atomic<ab_video_frame_handler> g_videoFrameHandler{nullptr};
 
 static void notifyDart(uint64_t generation, const char* method, const char* data) {
     if (ab_event_handler handler = g_eventHandler.load()) handler(generation, method, data);
@@ -50,6 +55,7 @@ static void notifyDart(uint64_t generation, const char* method, const char* data
 
 // Enqueue into the authenticated connection; never perform socket I/O on an audio thread.
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*);
+static void requestVideo(const VideoProtocol::Request& request);
 
 // --- CoreAudio helpers ---
 
@@ -593,16 +599,160 @@ private:
     uint32_t micRenderErrors_ = 0;
 };
 
+// --- Window/display video session (fragment reassembly, recovery, stats) ---
+
+class VideoSession {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    struct Callbacks {
+        std::function<void(uint32_t stream)> requestKeyframe;
+        std::function<void(uint32_t stream)> stopStream;
+        std::function<void(const std::string& json)> formatChanged;
+    };
+
+    explicit VideoSession(Callbacks callbacks) : callbacks_(std::move(callbacks)) {}
+
+    // Repeating the current stream's request keeps what already arrived.
+    void begin(uint32_t stream) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (active_ && stream == stream_) return;
+        active_ = true;
+        stats_ = {};
+        stats_.idle_ms = -1.0;
+        lastFragment_ = {};
+        stream_ = stream;
+        assembler_.reset(stream);
+        format_ = {};
+        lastKeyRequest_ = Clock::now(); // A new stream starts with a keyframe by itself.
+    }
+
+    // Returns the stream that was being watched, or 0.
+    uint32_t end() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const uint32_t stream = active_ ? stream_ : 0;
+        active_ = false;
+        lastStop_ = Clock::now();
+        return stream;
+    }
+
+    void feed(const uint8_t* data, size_t length) {
+        if (length < VideoProtocol::fragmentHeader) return;
+        std::string format;
+        std::vector<VideoProtocol::Frame> completed;
+        uint32_t keyStream = 0;
+        uint32_t stop = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto now = Clock::now();
+            if (!active_) {
+                if (now - lastStop_ > std::chrono::seconds(1)) {
+                    lastStop_ = now;
+                    stop = VideoProtocol::get32(data);
+                }
+            } else {
+                lastFragment_ = now;
+                stats_.bytes += length;
+                assembler_.push(data, length, completed);
+                for (const auto& frame : completed) {
+                    const auto& i = frame.info;
+                    if (i.width != format_.width || i.height != format_.height ||
+                        i.sourceWidth != format_.sourceWidth || i.sourceHeight != format_.sourceHeight) {
+                        format_ = i;
+                        format = "{\"stream\":" + std::to_string(i.stream) +
+                                 ",\"width\":" + std::to_string(i.width) +
+                                 ",\"height\":" + std::to_string(i.height) +
+                                 ",\"sourceWidth\":" + std::to_string(i.sourceWidth) +
+                                 ",\"sourceHeight\":" + std::to_string(i.sourceHeight) + "}";
+                    }
+                }
+                if (assembler_.waitingForKey() && now - lastKeyRequest_ > std::chrono::milliseconds(300)) {
+                    lastKeyRequest_ = now;
+                    ++stats_.recoveries;
+                    keyStream = stream_;
+                }
+            }
+        }
+        if (!format.empty()) callbacks_.formatChanged(format);
+        if (!completed.empty()) {
+            if (ab_video_frame_handler handler = g_videoFrameHandler.load()) {
+                for (const auto& frame : completed) {
+                    const double hostMs = frame.info.age ? frame.info.age / 10.0 : 0.0;
+                    const int64_t arrivedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                                  frame.arrived.time_since_epoch())
+                                                  .count();
+                    handler(frame.info.stream, frame.info.width, frame.info.height, frame.info.key,
+                            hostMs, arrivedUs, frame.bytes.data(), frame.bytes.size());
+                }
+            }
+        }
+        if (keyStream) callbacks_.requestKeyframe(keyStream);
+        if (stop) callbacks_.stopStream(stop);
+    }
+
+    void recordDecoded(double decodeMs, double hostMs) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++stats_.rendered;
+        if (decodeMs >= 0.0) {
+            const double alpha = stats_.decode_ms == 0.0 ? 1.0 : 0.1;
+            stats_.decode_ms += (decodeMs - stats_.decode_ms) * alpha;
+        }
+        if (hostMs > 0.0) {
+            const double alpha = stats_.host_ms == 0.0 ? 1.0 : 0.1;
+            stats_.host_ms += (hostMs - stats_.host_ms) * alpha;
+        }
+    }
+
+    void decoderError(uint32_t stream) {
+        uint32_t keyStream = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!active_ || (stream != 0 && stream != stream_)) return;
+            assembler_.requireKey();
+            const auto now = Clock::now();
+            if (now - lastKeyRequest_ > std::chrono::milliseconds(300)) {
+                lastKeyRequest_ = now;
+                ++stats_.recoveries;
+                keyStream = stream_;
+            }
+        }
+        if (keyStream) callbacks_.requestKeyframe(keyStream);
+    }
+
+    ab_video_stats stats(double rttMs) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ab_video_stats result = stats_;
+        result.idle_ms = (lastFragment_ != Clock::time_point{})
+                             ? std::chrono::duration<double, std::milli>(Clock::now() - lastFragment_).count()
+                             : -1.0;
+        result.rtt_ms = rttMs;
+        return result;
+    }
+
+private:
+    const Callbacks callbacks_;
+    std::mutex mutex_;
+    bool active_ = false;
+    uint32_t stream_ = 0;
+    VideoProtocol::Assembler assembler_;
+    VideoProtocol::FrameInfo format_;
+    ab_video_stats stats_{};
+    Clock::time_point lastKeyRequest_{};
+    Clock::time_point lastStop_{};
+    Clock::time_point lastFragment_{};
+};
+
 // --- Runtime (deterministic teardown: stop capture -> disconnect network -> stop playback) ---
 
 class MacConnectionHost final : public abclient::ClientConnection::Host {
 public:
-    explicit MacConnectionHost(MacAudioEngine& engine) : engine_(engine) {}
+    MacConnectionHost(MacAudioEngine& engine, VideoSession& video) : engine_(engine), video_(video) {}
     void onEvent(const char* method, const char* data) override { notifyDart(0, method, data); }
     void onSessionEvent(uint64_t generation, const char* method, const char* data) override {
         notifyDart(generation, method, data);
     }
     void onAudioPacket(const uint8_t* packet, int length) override { engine_.feedPacket(packet, length); }
+    void onVideoFragment(const uint8_t* data, size_t length) override { video_.feed(data, length); }
     void onStreamSettings(const abclient::StreamSettings& settings) override {
         engine_.applyStreamSettings(settings);
     }
@@ -611,15 +761,31 @@ public:
     }
 private:
     MacAudioEngine& engine_;
+    VideoSession& video_;
 };
 
 struct MacRuntime {
     MacAudioEngine engine;
+    VideoSession video{{
+        [](uint32_t stream) {
+            VideoProtocol::Request request;
+            request.op = VideoProtocol::Op::Keyframe;
+            request.stream = stream;
+            requestVideo(request);
+        },
+        [](uint32_t stream) {
+            VideoProtocol::Request request;
+            request.op = VideoProtocol::Op::Stop;
+            request.stream = stream;
+            requestVideo(request);
+        },
+        [](const std::string& json) { notifyDart(0, "onVideoFormat", json.c_str()); },
+    }};
     MacConnectionHost host;
     abclient::ClientConnection connection;
 
     MacRuntime()
-        : host(engine),
+        : host(engine, video),
           connection(
               host,
               abclient::ClientConnection::Options{
@@ -631,15 +797,22 @@ struct MacRuntime {
         // Stop mic capture first so inputCallback cannot call enqueueMic() during disconnect;
         // then disconnect so recvLoop cannot call feedPacket() while playback stops.
         engine.stopCapture();
+        video.end();
         connection.disconnect();
         engine.stopPlayback();
     }
 };
 
 static MacRuntime g_runtime;
+static std::mutex g_inputMutex;
+static InputProtocol::Sender g_input;
 
 static void sendEncryptedMic(const uint8_t* data, size_t len, void*) {
     g_runtime.connection.enqueueMic(data, len);
+}
+
+static void requestVideo(const VideoProtocol::Request& request) {
+    g_runtime.connection.sendVideoRequest(request);
 }
 
 // --- C API ---
@@ -697,5 +870,107 @@ void ab_send_ping(void) { g_runtime.connection.sendPing(); }
 double ab_get_rtt(void) { return g_runtime.connection.rttMs(); }
 bool ab_is_connected(void) { return g_runtime.connection.isConnected(); }
 bool ab_is_dtls_active(void) { return g_runtime.connection.isDtlsActive(); }
+
+void ab_set_video_frame_handler(ab_video_frame_handler handler) {
+    g_videoFrameHandler.store(handler);
+}
+
+int64_t ab_steady_time_us(void) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void ab_video_record_decoded(double decode_ms, double host_ms) {
+    g_runtime.video.recordDecoded(decode_ms, host_ms);
+}
+
+void ab_video_decoder_error(uint32_t stream) {
+    g_runtime.video.decoderError(stream);
+}
+
+bool ab_send_video_request(int32_t op, int32_t quality, int32_t fps, int32_t keep,
+                           int32_t kind, uint32_t source, uint32_t stream) {
+    using namespace VideoProtocol;
+    if (op < 0 || op > 255 || quality < 0 || quality > 255 || fps < 0 || fps > 255 ||
+        keep < 0 || keep > 255 || kind < 0 || kind > 255) {
+        return false;
+    }
+    uint8_t wire[requestSize]{};
+    wire[0] = uint8_t(op);
+    wire[1] = uint8_t(quality);
+    wire[2] = uint8_t(kind);
+    wire[3] = uint8_t(fps);
+    wire[12] = uint8_t(keep);
+    put32(wire + 4, source);
+    put32(wire + 8, stream);
+    Request request;
+    if (!decode(wire, sizeof(wire), request)) return false;
+    if (request.op == Op::Start) {
+        {
+            std::lock_guard<std::mutex> lock(g_inputMutex);
+            // A repeated request must not restart the input's running totals.
+            if (g_input.stream() != request.stream) g_input.begin(request.stream);
+        }
+        g_runtime.video.begin(request.stream);
+    } else if (request.op == Op::Stop) {
+        {
+            std::lock_guard<std::mutex> lock(g_inputMutex);
+            g_input.begin(0);
+        }
+        g_runtime.video.end();
+    }
+    return g_runtime.connection.sendVideoRequest(request);
+}
+
+void ab_stop_video(void) {
+    {
+        std::lock_guard<std::mutex> lock(g_inputMutex);
+        g_input.begin(0);
+    }
+    VideoProtocol::Request request;
+    request.op = VideoProtocol::Op::Stop;
+    request.stream = g_runtime.video.end();
+    if (request.stream) g_runtime.connection.sendVideoRequest(request);
+}
+
+void ab_video_mouse(int32_t kind, int32_t a, int32_t b) {
+    std::lock_guard<std::mutex> lock(g_inputMutex);
+    if (!g_input.stream()) return;
+    if (kind == 0) {
+        g_input.move(a, b);
+    } else if (kind == 1) {
+        g_input.scroll(a, b);
+    } else if (kind == 2 && a >= 0 && a < int32_t(InputProtocol::buttonCount)) {
+        g_input.button(InputProtocol::Button(a), b != 0);
+    } else {
+        return;
+    }
+    g_runtime.connection.sendInput(g_input);
+}
+
+void ab_video_gamepad(bool connected, uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger,
+                      int16_t left_x, int16_t left_y, int16_t right_x, int16_t right_y) {
+    std::lock_guard<std::mutex> lock(g_inputMutex);
+    InputProtocol::Pad pad;
+    pad.buttons = buttons;
+    pad.leftTrigger = left_trigger;
+    pad.rightTrigger = right_trigger;
+    pad.leftX = left_x;
+    pad.leftY = left_y;
+    pad.rightX = right_x;
+    pad.rightY = right_y;
+    g_input.pad(connected, pad);
+    if (g_input.stream()) g_runtime.connection.sendInput(g_input);
+}
+
+void ab_input_tick(void) {
+    std::lock_guard<std::mutex> lock(g_inputMutex);
+    if (g_input.due(InputProtocol::Sender::Clock::now())) g_runtime.connection.sendInput(g_input);
+}
+
+ab_video_stats ab_get_video_stats(void) {
+    return g_runtime.video.stats(g_runtime.connection.rttMs());
+}
 
 } // extern "C"

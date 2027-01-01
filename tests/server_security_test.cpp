@@ -59,7 +59,11 @@ int main() {
     {
         Client client(server.getStreamPort());
         key = pair(client);
-        assert(server.getApprovedPeers().at(id).pskHex == key);
+        eventually([&] {
+            const auto peers = server.getApprovedPeers();
+            const auto peer = peers.find(id);
+            return peer != peers.end() && peer->second.pskHex == key;
+        });
         // A pending second pairing must not block the authenticated stream.
         // Its unauthenticated request must not replace or pause the active stream.
         {

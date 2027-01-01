@@ -11,7 +11,46 @@ else()
 endif()
 add_test(NAME playback_frame COMMAND playback_frame_test)
 
+add_executable(video_protocol_test video_protocol_test.cpp)
+target_include_directories(video_protocol_test PRIVATE ../common)
+target_compile_features(video_protocol_test PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(video_protocol_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(video_protocol_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME video_protocol COMMAND video_protocol_test)
+
+add_executable(input_protocol_test input_protocol_test.cpp)
+target_include_directories(input_protocol_test PRIVATE ../common)
+target_compile_features(input_protocol_test PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(input_protocol_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(input_protocol_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME input_protocol COMMAND input_protocol_test)
+
 if(WIN32)
+    include(../windows/vigem.cmake)
+    # Moves the real mouse pointer inside a window it creates, and plugs in a virtual controller
+    # when the ViGEmBus driver is installed. Not registered with CTest; takes a few seconds.
+    add_executable(remote_input_test remote_input_test.cpp ../windows/src/remote_input.cpp)
+    target_include_directories(remote_input_test PRIVATE ../common ../windows/src)
+    target_compile_features(remote_input_test PRIVATE cxx_std_17)
+    target_compile_definitions(remote_input_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_compile_options(remote_input_test PRIVATE /UNDEBUG)
+    target_link_libraries(remote_input_test PRIVATE ViGEmClient dwmapi user32 gdi32 xinput)
+    # Captures windows it creates itself. Not registered with CTest because it needs an
+    # interactive desktop; it opens two small windows for a few seconds.
+    add_executable(window_stream_test window_stream_test.cpp ../windows/src/window_stream.cpp
+        ../windows/src/h264_encoder.cpp)
+    target_include_directories(window_stream_test PRIVATE ../common ../windows/src)
+    target_compile_features(window_stream_test PRIVATE cxx_std_17)
+    target_compile_definitions(window_stream_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_compile_options(window_stream_test PRIVATE /UNDEBUG)
+    target_link_libraries(window_stream_test PRIVATE windowsapp d3d11 dxgi dwmapi mfplat mfuuid strmiids
+        ole32 oleaut32 user32 gdi32 winmm)
     # Manual-only hardware check; not registered with CTest because it requires
     # a selected recording endpoint and a live phone/source.
     add_executable(audio_endpoint_probe audio_endpoint_probe.cpp ../windows/src/audio_capture.cpp)
@@ -110,6 +149,17 @@ if(EXISTS "${MBEDTLS_SOURCE_DIR}/CMakeLists.txt")
         set_target_properties(client_connection_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/client-connection")
         add_test(NAME client_connection COMMAND client_connection_test)
         set_tests_properties(client_connection PROPERTIES TIMEOUT 60)
+        # Manual device-test server; see the comment at the top of the file.
+        add_executable(window_stream_host window_stream_host.cpp ../windows/src/window_stream.cpp
+            ../windows/src/h264_encoder.cpp ../windows/src/remote_input.cpp ../windows/src/network.cpp
+            ../common/dtls_session.cpp)
+        target_include_directories(window_stream_host PRIVATE ../common ../windows/src)
+        target_compile_features(window_stream_host PRIVATE cxx_std_17)
+        target_compile_definitions(window_stream_host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+            _WINSOCK_DEPRECATED_NO_WARNINGS _WIN32_WINNT=0x0A00)
+        target_link_libraries(window_stream_host PRIVATE ViGEmClient mbedtls mbedcrypto mbedx509 ws2_32 iphlpapi qwave
+            windowsapp d3d11 dxgi dwmapi mfplat mfuuid strmiids ole32 oleaut32 user32 gdi32 winmm)
+        set_target_properties(window_stream_host PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/stream-host")
         add_executable(lan_stream_probe lan_stream_probe.cpp ../common/dtls_session.cpp)
         target_include_directories(lan_stream_probe PRIVATE ../common ../windows/src)
         target_compile_features(lan_stream_probe PRIVATE cxx_std_17)

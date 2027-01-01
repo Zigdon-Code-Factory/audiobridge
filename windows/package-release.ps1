@@ -1,7 +1,7 @@
 param(
-    [string]$Version = '0.3.3',
+    [string]$Version = '0.4.0',
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'build/call-models/Release'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.3.3'),
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build/release-artifacts/v0.4.0'),
     [string]$VisualStudioDirectory = '',
     [string]$DependencyDirectory = (Join-Path $PSScriptRoot 'build/_deps')
 )
@@ -43,6 +43,7 @@ $dependencies = @{
     opus = 'opus-src/COPYING'
     mbedtls = 'mbedtls-src/LICENSE'
     webview = 'webview-src/LICENSE'
+    vigemclient = 'vigemclient-src/LICENSE'
 }
 foreach ($name in $dependencies.Keys) {
     $destination = Join-Path $licenses $name

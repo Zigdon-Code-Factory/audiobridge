@@ -8,6 +8,7 @@ import 'dart:math';
 import 'desktop_controls.dart';
 import 'phone_controls.dart';
 import 'app_updates.dart';
+import 'window_view.dart';
 
 void main() {
   runApp(const AudioBridgeApp());
@@ -99,6 +100,9 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   late final Future<void> _initialization;
   String? _discoveryTarget;
   late final DesktopControlState _desktopControls;
+  late final WindowViewState _windowView = WindowViewState(_channel);
+  Route<void>? _windowRoute;
+  final ValueNotifier<ViewerAudio> _viewerAudio = ValueNotifier(const ViewerAudio());
 
   ConnectionState_ _state = ConnectionState_.disconnected;
   String _statusMessage = 'Scan for nearby servers, or choose a recent PC.';
@@ -193,6 +197,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     _initialization = Future.wait<void>([
       _loadHistory(),
       _loadOrCreateDeviceId(),
+      _loadVideoOptions(),
       _loadDeviceName(),
     ]).then<void>((_) {});
     _requestPermissions();
@@ -205,6 +210,15 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
           break;
         case 'onDesktopResult':
           _desktopControls.receiveResult(call.arguments as String? ?? '');
+          break;
+        case 'onVideoState':
+          _windowView.receiveState(call.arguments as String? ?? '');
+          break;
+        case 'onGamepad':
+          _windowView.receiveGamepad(call.arguments as String?);
+          break;
+        case 'onVideoFormat':
+          _windowView.receiveFormat(call.arguments as String? ?? '');
           break;
         case 'onMicState':
           if (!mounted || _disposing || call.arguments is! Map ||
@@ -340,6 +354,10 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   }
 
   void _desktopChanged() {
+    // Empty while reconnecting, which says nothing about the PC's choice.
+    if (_desktopControls.settings.isNotEmpty) {
+      _windowView.setInputAllowed(_desktopControls.settings['windowInput'] == true);
+    }
     if (mounted) setState(() {});
   }
 
@@ -349,6 +367,8 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     _desktopControls.removeListener(_desktopChanged);
     _disconnect();
     _desktopControls.dispose();
+    _windowView.dispose();
+    _viewerAudio.dispose();
     _pulseController.dispose();
     _shutdownRetryFocus.dispose();
     _channel.setMethodCallHandler(null);
@@ -468,6 +488,18 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
         ],
       )),
     );
+  }
+
+  Future<void> _loadVideoOptions() async {
+    try {
+      final file = File('${(await _appDir).path}/video_options.json');
+      _windowView.onOptionsChanged = (json) {
+        try {
+          file.writeAsStringSync(json); // Small, and quick choices must not overtake each other.
+        } catch (_) {}
+      };
+      if (await file.exists()) _windowView.restoreOptions(await file.readAsString());
+    } catch (_) {} // Options then last until the app closes.
   }
 
   Future<void> _loadHistory() async {
@@ -1502,6 +1534,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   Future<void> _disconnect({String? reason}) async {
     if (!_disposing && _state == ConnectionState_.disconnecting) return;
     _desktopControls.reset(notify: false);
+    if (!_disposing) _closeWindowView();
     _shutdownReason = reason;
     final epoch = ++_connectionEpoch;
     _resumeMicrophone = !_linux && _isRecording;
@@ -1575,7 +1608,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
-        title: const Text('AudioBridge Client · 0.3.3'),
+        title: const Text('AudioBridge Client · 0.4.0'),
         // The in-app updater installs APKs on Android only.
         actions: [if (defaultTargetPlatform == TargetPlatform.android) IconButton(
           tooltip: 'App updates',
@@ -1634,6 +1667,54 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
   }
 
   // ---- Connected View ----
+  bool get _canWatchWindows =>
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux) &&
+      _desktopControls.settings['windowVideo'] == true;
+
+  /// The viewer is its own route, so this page's rebuilds do not reach it.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _viewerAudio.value = ViewerAudio(
+      muted: _isMuted || _volume == 0,
+      micOn: _isRecording && !_micMuted,
+      micEnabled: _micAllowed && !_micBusy,
+    );
+  }
+
+  void _openWindowView() {
+    if (_windowView.isOpen) return;
+    // The hardware address outlives a changed IP address; not every server reports one.
+    final hasMac = _serverMac.isNotEmpty && _serverMac != '00:00:00:00:00:00';
+    _windowView.useServer(hasMac ? _serverMac : _serverAddress, _serverName);
+    final route = MaterialPageRoute<void>(
+      builder:
+          (_) => WindowViewPage(
+            view: _windowView,
+            audio: _viewerAudio,
+            onToggleMute: _toggleMute,
+            onToggleMic: _onMicButton,
+          ),
+    );
+    _windowRoute = route;
+    Navigator.of(context).push(route).whenComplete(() => _windowRoute = null);
+  }
+
+  /// The viewer cannot outlive the connection that carries its video.
+  void _closeWindowView() {
+    final route = _windowRoute;
+    if (route != null && route.isActive) {
+      // Its dialogs and menus go first; they would stay behind on this page.
+      Navigator.of(context)
+        ..popUntil((r) => r == route)
+        ..removeRoute(route);
+    }
+    _windowRoute = null;
+  }
+
   Widget _buildConnectedView(ColorScheme cs) {
     return Center(
       child: SingleChildScrollView(
@@ -1895,6 +1976,19 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
                 'Streaming to $_connectedPhones ${_linux ? 'clients' : 'phones'}',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
+            if (_canWatchWindows) ...[
+              FilledButton.tonalIcon(
+                key: const ValueKey('watchWindows'),
+                onPressed: _desktopControls.admin ? _openWindowView : null,
+                icon: const Icon(Icons.cast_connected_rounded),
+                label: Text(
+                  _desktopControls.admin
+                      ? 'Watch a PC window'
+                      : 'Watch a PC window (needs Admin)',
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             PhoneAudioControls(
               desktopClient: _linux,
               canControlMedia: _desktopControls.canEdit,

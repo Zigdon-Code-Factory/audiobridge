@@ -49,14 +49,17 @@ jobs:
         if: matrix.package_manager == 'apt'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake ninja-build pkg-config python3 nodejs \
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential cmake nasm ninja-build pkg-config python3 nodejs \
             libpulse-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev \
+            libx11-dev libxcomposite-dev libxrandr-dev libxfixes-dev libxext-dev libxtst-dev \
             pulseaudio pulseaudio-utils xvfb xauth passwd util-linux dbus-daemon
       - name: Install dependencies (Arch)
         if: matrix.package_manager == 'pacman'
         run: |
-          pacman -Syu --noconfirm --needed ca-certificates git base-devel cmake ninja pkgconf python nodejs \
-            libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib pulseaudio xorg-server-xvfb xorg-xauth mesa dbus
+          pacman -Syu --noconfirm --needed ca-certificates git base-devel cmake nasm ninja pkgconf python nodejs \
+            libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib \
+            libx11 libxcomposite libxrandr libxfixes libxext libxtst \
+            pulseaudio xorg-server-xvfb xorg-xauth mesa dbus
       - uses: actions/checkout@v4
       - name: Restore the unchanged licensed Inworld model for release bundles
         if: startsWith(github.ref, 'refs/heads/release/v')

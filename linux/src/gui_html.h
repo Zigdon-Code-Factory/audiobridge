@@ -55,6 +55,7 @@ inline std::string linuxHtml(){
     replaceAll(html,"Get AudioBridge virtual microphone","Linux microphone setup");
     replaceAll(html,"CABLE Input","AudioBridge Microphone");
     replaceAll(html,"CABLE Output","AudioBridge Microphone");
+    replaceAll(html,"Controllers need the ViGEmBus driver.","Controllers need Linux /dev/uinput access.");
     // GPU enumeration determines whether accelerated variants are possible;
     // the default bundled runtime is CPU-only, external CUDA/ROCm builds can expose devices.
     replaceAll(html,"formatUsagePct(lastVoiceState.gpuUsagePct)","(lastVoiceState.gpuTelemetryReady === false ? 'unavailable' : formatUsagePct(lastVoiceState.gpuUsagePct))");

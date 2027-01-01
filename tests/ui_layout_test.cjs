@@ -68,6 +68,8 @@ function usedSelectedMicrophone(calls) { return calls.some(call => call[0] === '
             window._approvePair = value => { window.__calls.push(['approve', value]); window.__state.pairRequest.pending = false; };
             window._denyPair = value => { window.__calls.push(['deny', value]); window.__state.pairRequest.pending = false; };
             window._revokePeer = async value => { window.__calls.push(['remove', value]); window.__state.peers = window.__state.peers.filter(peer => peer.id !== value); };
+            window._setVideoSharing = value => { window.__calls.push(['video', value]); if (window.__noopCommand) return; window.__state.videoSharing = value === 1; return {applied:true}; };
+            window._setRemoteControl = value => { window.__calls.push(['remote', value]); if (window.__noopCommand) return; window.__state.remoteControl = value === 1; return {applied:true}; };
             window._setPeerRole = async value => {
                 window.__calls.push(['role', value]);
                 if (window.__delayRole) await new Promise(resolve => { window.__finishRole = resolve; });
@@ -757,10 +759,42 @@ function usedSelectedMicrophone(calls) { return calls.some(call => call[0] === '
         assert.equal(await page.locator('#localMic').isDisabled(), true);
         assert.match(await page.locator('#localMicStatus').textContent(), /No usable PC microphone/);
         await inspect('72-pc-microphone-none');
+        // Remote control: absent on servers without it, off by default, rolled back when not applied.
+        await page.evaluate(() => { document.getElementById('devicesSection').open = true; });
+        assert.equal(await page.locator('#remoteControl').isVisible(), false);
+        await page.evaluate(async () => { window.__state.remoteControl = false; await tick(); });
+        assert.equal(await page.locator('#remoteControl').isChecked(), false);
+        await page.locator('#remoteControl').check();
+        await page.waitForFunction(() => window.__state.remoteControl === true);
+        await inspect('73-remote-control-device-role');
+        await page.evaluate(() => { window.__noopCommand = true; });
+        await page.locator('#remoteControl').click();
+        await page.waitForFunction(() => /could not be saved/.test(document.getElementById('remoteControlFeedback').textContent));
+        assert.equal(await page.locator('#remoteControl').isChecked(), true);
+        await page.evaluate(() => { window.__noopCommand = false; });
+        await page.locator('#remoteControl').uncheck();
+        await page.waitForFunction(() => window.__state.remoteControl === false);
+        // Video sharing: hidden on servers without it, always visible in main heading when supported, easy off/on with save-failure feedback.
+        assert.equal(await page.locator('#videoSharing').isVisible(), false);
+        await page.evaluate(async () => { window.__state.videoSharing = true; await tick(); });
+        assert.equal(await page.locator('#videoSharing').isVisible(), true);
+        assert.equal(await page.locator('#videoSharing').isChecked(), true);
+        await inspect('74-video-sharing-on');
+        await page.locator('#videoSharing').uncheck();
+        await page.waitForFunction(() => window.__state.videoSharing === false);
+        assert.equal(await page.locator('#videoSharing').isChecked(), false);
+        await inspect('75-video-sharing-off');
+        await page.evaluate(() => { window.__noopCommand = true; });
+        await page.locator('#videoSharing').click();
+        await page.waitForFunction(() => /could not be turned on/.test(document.getElementById('videoSharingFeedback').textContent));
+        assert.equal(await page.locator('#videoSharing').isChecked(), false);
+        await page.evaluate(() => { window.__noopCommand = false; });
+        await page.locator('#videoSharing').check();
+        await page.waitForFunction(() => window.__state.videoSharing === true);
         assert.deepEqual(errors, [], 'browser errors');
         const failures = reports.filter(report => report.violations.length);
         fs.writeFileSync(path.join(outputDir, 'report.json'), JSON.stringify({ errors, reports }, null, 2));
         assert.deepEqual(failures, [], 'accessibility violations: ' + JSON.stringify(failures));
-        console.log('Desktop UI: 72 visual scenarios, PC microphone passthrough, update consent/progress/recovery, compact tab order, keyboard flow, routing, tuning, recording, pairing, removal and per-device permissions passed.');
+        console.log('Desktop UI: 75 visual scenarios, PC microphone passthrough, video sharing, remote control, update consent/progress/recovery, compact tab order, keyboard flow, routing, tuning, recording, pairing, removal and per-device permissions passed.');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,6 +1,6 @@
 # AudioBridge - Communication Specification v2.0
 
-Current application release: **0.3.3**. The v2 pairing protocol and v1 binary
+Current application release: **0.4.0**. The v2 pairing protocol and v1 binary
 application packet version are independent of the app release version.
 
 ## Overview
@@ -82,13 +82,77 @@ Offset  Size   Field
 | Session Info | 0x0a | Server→Client | Two bytes: mic eligibility (0/1), active receiver count |
 | Desktop Control / State | 0x0b | Bidirectional | Settings request to server; permission/settings snapshot to client |
 | Desktop Result | 0x0c | Server→Client | Application acknowledgement JSON |
+| Video Control | 0x0d | Bidirectional | 16-byte window list/start/stop/keyframe/raise request; window list and stream state JSON to client |
+| Video Fragment | 0x0e | Server→Client | One fragment of an H.264 picture, with XOR parity |
+| Input | 0x0f | Client→Server | 52-byte mouse and controller state for the watched window |
 
 Session Info is encrypted and sent on membership changes and heartbeats. Older clients may ignore it; the server still enforces microphone ownership. Audio sequence numbers advance independently per receiver only for audio packets sent to it.
 
-Desktop state and result packets are supported by Windows and Linux servers;
-macOS does not yet advertise an admin-control interface. See
-[Device permissions](windows/DEVICE_PERMISSIONS.md) for the control schema,
-capability negotiation, role checks and acknowledgement semantics.
+Desktop state and result packets are supported by Windows and Linux servers for
+full audio/DSP/device settings; macOS servers also publish Admin/Read-only
+status and `windowVideo`/`windowInput` capabilities via the desktop state
+snapshot. See [Device permissions](windows/DEVICE_PERMISSIONS.md) for the
+control schema, capability negotiation, role checks and acknowledgement
+semantics.
+
+### Window video (types 0x0d and 0x0e)
+Windows, Linux, and macOS servers list their windows and displays, capture the
+chosen source, encode H.264, and send it over the same DTLS session as audio:
+- **Servers:** Windows uses Windows.Graphics.Capture with hardware H.264; Linux
+  uses X11 (XComposite/XRandR/XFixes) with OpenH264; macOS uses
+  ScreenCaptureKit (requires Screen Recording permission) with hardware
+  VideoToolbox H.264.
+- **Clients:** Android decodes with MediaCodec; iOS and macOS decode with
+  VideoToolbox; Linux decodes with OpenH264.
+
+A server announces support as `windowVideo` in its settings snapshot. Every
+request and every fragment requires **Admin**; revoking it stops the picture. At
+most two clients watch at once. `common/video_protocol.h` defines the exact
+layout.
+
+- Each picture is split into fragments with parity, so one lost fragment per
+  group is rebuilt without a retransmission. After an unrepairable loss the
+  client asks for a keyframe and the server lowers its bitrate for a while.
+- A start request may name a frame rate from 10 to 120; 0 means the quality's usual
+  rate. The bitrate grows by half when the rate doubles.
+- A start request may ask the server to keep the window on top, where it is or on a
+  given monitor (using Win32 positioning on Windows, EWMH/X11 hints on Linux,
+  and Accessibility/window APIs on macOS). The server restores its place and
+  order when the viewer leaves.
+- Pictures are shown as soon as they are decoded. There is no video jitter
+  buffer and no lip-sync adjustment against audio.
+- Stream numbers only increase, so late or repeated requests cannot undo a
+  newer choice.
+- Video shares the audio socket and therefore its voice-priority Wi-Fi marking.
+  Fragments are paced so large pictures do not hold audio back.
+
+### Remote input (type 0x0f)
+`common/input_protocol.h` defines the layout. A server acts on it only while its
+**Allow remote control** setting is on, the client is Admin, and the packet
+names the stream that client is watching. The setting is announced as
+`windowInput`.
+
+- **Server backends:** Windows injects mouse input via `SendInput` and virtual
+  Xbox 360 gamepads via ViGEmBus; Linux injects mouse input via X11 XTest and
+  virtual gamepads via `/dev/uinput`; macOS injects mouse input via CoreGraphics
+  (requires Accessibility permission) and does not emulate virtual game
+  controllers.
+- **Client inputs:** Android, iOS, macOS, and Linux clients all support touchpad
+  gestures; desktop clients (macOS and Linux) additionally forward physical
+  mouse wheel / trackpad scroll events and right/middle mouse buttons. USB and
+  Bluetooth game controllers are forwarded via Android InputDevice, Apple's
+  GameController framework (iOS/macOS), and Linux `/dev/input/event*`.
+- Every packet is complete: running totals of movement and scrolling, the last eight
+  button changes, and the controller's state. A lost packet is made up for by the next.
+  New input is repeated for 300 ms; held buttons and a connected controller every 100 ms.
+- After 600 ms without a packet the server releases mouse buttons and centers the
+  controller; after 6 s it unplugs it. Switching the setting off does all of this at once.
+- A server that joins a stream late takes its totals as the starting point and repeats
+  nothing from before.
+- The pointer is confined to the watched window or display. Before a click or scroll, the
+  server checks that the point belongs to that window, raises it if not, and otherwise
+  drops the input and says why in a `{"type":"input"}` message on 0x0d.
+- There is no keyboard input, and no controller vibration.
 
 ### Audio Parameters
 - **Codec:** Opus or raw signed 16-bit PCM
@@ -202,19 +266,22 @@ Support directory. Keep these files private and out of distributions.
 
 ### Linux Server (`linux/`)
 - C++ GUI app (webview-based)
-- Dependencies: PulseAudio/PipeWire, libopus, mbedTLS, GTK/WebKitGTK, ONNX Runtime, MPRIS
+- Dependencies: PulseAudio/PipeWire, libopus, mbedTLS, GTK/WebKitGTK, ONNX Runtime, MPRIS, X11 (XComposite/XRandR/XFixes/XTest), OpenH264, `/dev/uinput`
 - Build: CMake
 
 ### macOS Server (`mac/`)
 - C++ GUI app (webview-based)
-- Dependencies: CoreAudio, libopus, mbedTLS, webview
+- Dependencies: CoreAudio, libopus, mbedTLS, webview, ScreenCaptureKit, VideoToolbox, CoreGraphics
 - Build: CMake
 
 ### Flutter Client (`flutter_app/`)
 - Dart UI/discovery/history plus native method-channel integrations; no Dart
   FFI audio engine is required.
-- Android: Kotlin/JNI + Oboe; iOS: Swift + RemoteIO/AVAudioSession; macOS:
-  Swift + CoreAudio/AudioConverter. All three use `common/client_*` for the
-  native encrypted connection and playback/mic pipeline.
-- Linux: GTK runner + native PulseAudio/PipeWire engine, common pairing/DTLS.
-- Native dependencies: Opus 1.5.2 and mbedTLS 3.6.2; Oboe 1.9.0 on Android.
+- Android: Kotlin/JNI + Oboe + MediaCodec; iOS: Swift + RemoteIO/AVAudioSession
+  + VideoToolbox + GameController; macOS: Swift + CoreAudio/AudioConverter +
+  VideoToolbox + GameController. All three use `common/client_*` for the native
+  encrypted connection and playback/mic pipeline.
+- Linux: GTK runner + native PulseAudio/PipeWire engine + OpenH264 +
+  `/dev/input/event*`, common pairing/DTLS.
+- Native dependencies: Opus 1.5.2 and mbedTLS 3.6.2; Oboe 1.9.0 on Android;
+  OpenH264 on Linux.

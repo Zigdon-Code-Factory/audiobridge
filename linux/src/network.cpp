@@ -82,6 +82,7 @@ bool Network::initialize(const std::string& serverName, uint16_t discoveryPort, 
         const auto found = approvedPeers_.find(id);
         return found != approvedPeers_.end() && found->second.pskHex == key && found->second.admin;
     });
+    if (onVideoRequest_) sessions_->enableVideo();
     running_ = true;
     discoveryThread_ = std::thread(&Network::discoveryThread, this);
     streamThread_ = std::thread(&Network::streamThread, this);
@@ -303,7 +304,171 @@ std::map<std::string, ApprovedPeer> Network::getApprovedPeers() const {
     return approvedPeers_;
 }
 
-#include "network_sessions.inc"
+// Linux transport dispatch (mirrors common/network_sessions.inc with Video and Input enabled).
+void Network::streamThread() {
+    uint8_t buffer[4096];
+    while (running_) {
+        sockaddr_in peer{};
+        socklen_t addrLen = sizeof(peer);
+        int n = static_cast<int>(recvfrom(streamSocket_, reinterpret_cast<char*>(buffer), sizeof(buffer), 0,
+                                          (sockaddr*)&peer, &addrLen));
+        auto events = sessions_->poll(n > 0 ? &peer : nullptr, buffer, n > 0 ? size_t(n) : 0);
+        for (const auto& event : events) {
+            switch (event.kind) {
+            case SecureServer::Kind::Connected:
+                if (!sessions_->publish(event, [&] {
+                        touchPeer(event.id, event.name);
+                        setPeerPsk(event.id, event.key);
+                    }))
+                    break;
+                if (onConnect_)
+                    onConnect_(event.name);
+                break;
+            case SecureServer::Kind::Disconnected:
+                if (onSessionEnd_)
+                    onSessionEnd_(event.session);
+                if (onDisconnect_)
+                    onDisconnect_();
+                break;
+            case SecureServer::Kind::Pair:
+                if (onPairRequest_)
+                    onPairRequest_(event.id, event.name, event.code);
+                break;
+            case SecureServer::Kind::Pause:
+                if (onPause_)
+                    onPause_(isPaused());
+                break;
+            case SecureServer::Kind::Mic:
+                if (onMicAudio_)
+                    onMicAudio_(event.data.data(), static_cast<int>(event.data.size()));
+                break;
+            case SecureServer::Kind::MicReset:
+                if (onMicAudio_)
+                    onMicAudio_(nullptr, 0);
+                break;
+            case SecureServer::Kind::Media:
+                if (onMediaCommand_)
+                    onMediaCommand_(event.data[0]);
+                break;
+            case SecureServer::Kind::MediaInfo:
+                if (onMediaInfoRequest_)
+                    onMediaInfoRequest_();
+                break;
+            case SecureServer::Kind::Video: {
+                VideoProtocol::Request request;
+                if (onVideoRequest_ && VideoProtocol::decode(event.data.data(), event.data.size(), request))
+                    onVideoRequest_(event.session, event.name, request);
+                break;
+            }
+            case SecureServer::Kind::Input: {
+                InputProtocol::State state;
+                if (onInput_ && InputProtocol::decode(event.data.data(), event.data.size(), state))
+                    onInput_(event.session, event.name, state);
+                break;
+            }
+            case SecureServer::Kind::Remote: {
+                std::lock_guard<std::mutex> lock(controlsMutex_);
+                if (controls_.size() < 32) controls_.push_back(event);
+                else sessions_->applyControl(event, [](const RemoteControl::Request&) {
+                    return "Desktop control queue is busy; retry after refreshing";
+                });
+                break;
+            }
+            }
+        }
+    }
+}
+
+void Network::sendAudio(const uint8_t* data, int len) {
+    if (sessions_ && data && len > 0 && len <= 2032)
+        sessions_->broadcast(1, data, size_t(len));
+}
+void Network::sendAudioPcm(const int16_t* data, int frames) {
+    if (!sessions_ || !data || frames <= 0 || frames > 960)
+        return;
+    for (int offset = 0; offset < frames;) {
+        const int count = (std::min)(240, frames - offset);
+        sessions_->broadcast(9, reinterpret_cast<const uint8_t*>(data + offset * 2), size_t(count) * 4);
+        offset += count;
+    }
+}
+void Network::sendKeepalive() {
+    if (sessions_)
+        sessions_->broadcast(2, nullptr, 0);
+}
+void Network::sendPing() {
+    if (sessions_)
+        sessions_->ping();
+}
+void Network::sendMediaInfo(const std::string& json) {
+    if (sessions_)
+        sessions_->broadcast(5, reinterpret_cast<const uint8_t*>(json.data()), json.size());
+}
+void Network::sendSettings(int jitterMs, int frameSizeMs, uint16_t frameSamples, bool rawPcm) {
+    if (!sessions_)
+        return;
+    uint8_t data[8]{};
+    uint16_t jitter = uint16_t(jitterMs), frame = uint16_t(frameSizeMs);
+    uint16_t samples = frameSamples ? frameSamples : uint16_t(frameSizeMs * 48);
+    memcpy(data, &jitter, 2);
+    memcpy(data + 2, &frame, 2);
+    memcpy(data + 4, &samples, 2);
+    data[6] = rawPcm ? 1 : 0;
+    data[7] = isVoiceQosActive() ? 1 : 0;
+    sessions_->broadcast(8, data, sizeof(data));
+}
+std::string Network::getClientAddress() const {
+    std::string result;
+    if (sessions_)
+        for (const auto& p : sessions_->clients()) {
+            if (!result.empty())
+                result += ", ";
+            result += p.address;
+        }
+    return result;
+}
+std::string Network::getClientNames() const {
+    std::string result;
+    if (sessions_)
+        for (const auto& p : sessions_->clients()) {
+            if (!result.empty())
+                result += ", ";
+            result += p.name;
+        }
+    return result;
+}
+double Network::getClientRtt() const {
+    double result = 0;
+    if (sessions_)
+        for (const auto& p : sessions_->clients())
+            result = (std::max)(result, p.rtt);
+    return result;
+}
+void Network::approvePeer(const std::string& token) {
+    if (sessions_)
+        sessions_->approve(token, true);
+}
+void Network::rejectPeer(const std::string& token) {
+    if (sessions_)
+        sessions_->approve(token, false);
+}
+bool Network::revokePeer(const std::string& id) {
+    bool saved = true;
+    const auto persist = [&] {
+        std::lock_guard<std::mutex> lock(peersMutex_);
+        const auto found = approvedPeers_.find(id);
+        if (found == approvedPeers_.end()) return;
+        const auto previous = found->second;
+        approvedPeers_.erase(found);
+        saved = saveApprovedPeers();
+        if (!saved) approvedPeers_[id] = previous;
+    };
+    if (sessions_)
+        sessions_->revoke(id, persist);
+    else
+        persist();
+    return saved;
+}
 
 bool Network::setPeerAdmin(const std::string& id, bool admin) {
     const auto persist = [&]() {

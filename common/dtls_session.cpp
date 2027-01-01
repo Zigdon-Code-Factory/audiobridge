@@ -11,6 +11,7 @@
 #define MBEDTLS_ERR_NET_RECV_FAILED -0x004C
 #endif
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -324,10 +325,14 @@ int DtlsSession::bioSend(void* ctx, const unsigned char* buf, size_t len) {
 #ifdef _WIN32
         int err = WSAGetLastError();
         printf("[DTLS] bioSend: sendto failed len=%zu err=%d\n", len, err);
+        const bool full = err == WSAENOBUFS || err == WSAEWOULDBLOCK;
 #else
+        const bool full = errno == ENOBUFS || errno == EAGAIN || errno == EWOULDBLOCK;
         printf("[DTLS] bioSend: sendto failed len=%zu errno=%d\n", len, errno);
 #endif
-        return MBEDTLS_ERR_NET_SEND_FAILED;
+        // Like a packet lost on the way. As an error, mbedTLS would keep this record and send it
+        // in place of the next one.
+        return full ? (int)len : MBEDTLS_ERR_NET_SEND_FAILED;
     }
     return (int)sent;
 }
