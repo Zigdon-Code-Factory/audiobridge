@@ -1,3 +1,32 @@
+# Release validation — 0.4.0 (2026-12-31)
+
+AudioBridge 0.4.0 adds encrypted window and display video streaming across
+Windows, Linux, and macOS servers and Android, iOS, macOS, and Linux clients,
+a top-level **Video sharing** toggle in the main server window, and optional
+remote mouse and virtual game controller input.
+
+The versioned 0.4.0/build 20 release was rebuilt and checked from commit
+`f4209ebc90cda7f845cc444cacc61b29207ac854`.
+
+| Target | Result |
+| --- | --- |
+| Windows server/updater | 4 server/DSP/updater suites (`gui_tick_timer`, `updater`, `voice_effects`, `voice_ui`), 10 standalone native CTest suites (including `video_protocol`, `input_protocol`, `peer_control`), and live GPU `window_stream_test` (including video sharing toggle off/on denial & resume) passed; production updater accepted the packaged ZIP (36 allowed files). |
+| Windows desktop UI | 75 visual scenarios plus keyboard, accessibility, routing, PC mic, video sharing toggle, remote control, pairing/permissions and updater workflows passed with 0 axe-core WCAG 2.1 AA violations. Linux parity audit passed (21 webview bindings, 17 orchestration callbacks). |
+| Android client | 110 Flutter tests and Android `:app:testReleaseUnitTest` passed. APK package ID (`com.audiobridge.audiobridge`), version 0.4.0/build 20, and exact signing certificate SHA-256 match to 0.3.3 verified. |
+| Linux server | Ubuntu 24.04, Debian 12 and Arch CPU and Ubuntu CUDA CI jobs passed (native CTest suites, synthetic audio, GTK server/receiver, and package checks). The Inworld model and notice are preserved. |
+| Linux client | Ubuntu 24.04, Debian 12 and Arch CI jobs passed, including Flutter tests, native video/transport tests and virtual audio; Debian PipeWire fixture passed. |
+| macOS server/client | arm64 server (with `video_protocol_test`, `input_protocol_test`, `h264_encoder_test`) and universal client built on hosted Intel macOS; architecture, bundle version/build and client code-signature checks passed. |
+| iOS client | Simulator build and version/build assertions passed; no signed device IPA. |
+
+CI evidence: [Linux servers](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53060365621),
+[Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53060365484),
+and [Apple builds](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53060365566).
+The final documentation-only commit does not change the tested binaries.
+No new physical Bluetooth, audible quality, GPU inference on physical NVIDIA
+hardware, physical Apple-device audio/video or notarization validation is claimed.
+
+---
+
 # Release validation — 0.3.3 (2026-12-07)
 
 The permission-refresh patch moves Windows/Linux server periodic work onto the

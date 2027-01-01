@@ -161,5 +161,12 @@ Windows, Linux, and macOS servers and Android, iOS, macOS, and Linux clients,
 a top-level **Video sharing** switch on the server, and optional remote mouse
 and game controller input. See the [0.4.0 release notes](RELEASE_NOTES.md).
 
-Release validation results are recorded in [validation history](REVIEW.md)
-and the [published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0).
+The 0.4.0 release rebuild passed 14 Windows native CTest suites plus live GPU
+`window_stream_test`, 75 Windows desktop UI scenarios, 110 Flutter tests,
+Android release unit tests, all seven Linux client/server CPU/CUDA CI jobs,
+the macOS server and client builds, and the iOS simulator build. The macOS
+packages were compiled on a hosted Intel Mac for Apple Silicon support and
+their architectures/version metadata were checked. Physical Apple-device audio
+and video, Bluetooth hardware, real-GPU inference on Linux, notarization, and
+audible quality remain unverified. See [validation history](REVIEW.md) and the
+[published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0).
