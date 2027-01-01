@@ -257,7 +257,7 @@ input[type=range]::-webkit-slider-thumb {
 
 <div class="header">
     <span class="title">AudioBridge Server</span>
-    <span class="version">macOS v0.4.0</span>
+    <span class="version">macOS v0.4.1</span>
 </div>
 <div class="sep"></div>
 

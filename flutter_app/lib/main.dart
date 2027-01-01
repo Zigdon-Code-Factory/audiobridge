@@ -1622,7 +1622,7 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
       child: Scaffold(
         backgroundColor: cs.surface,
         appBar: AppBar(
-          title: const Text('AudioBridge Client · 0.4.0'),
+          title: const Text('AudioBridge Client · 0.4.1'),
           // The in-app updater installs APKs on Android only.
           actions: [if (defaultTargetPlatform == TargetPlatform.android) IconButton(
             tooltip: 'App updates',

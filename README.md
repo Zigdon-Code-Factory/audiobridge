@@ -5,7 +5,7 @@ network, and can send a receiver's microphone back to the computer. Audio and
 control traffic use authenticated, encrypted DTLS over UDP. Up to eight
 receivers can listen independently; their playback is not sample-synchronized.
 
-**Current release: [0.4.0](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0)** (Android build 20).
+**Current release: [0.4.1](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1)** (Android build 21).
 Download the complete archive for your platform from the
 [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest).
 Check its SHA-256 against the release's `SHA256SUMS.txt` before installation.
@@ -134,7 +134,7 @@ control** (off by default). Then:
   `audiobridge-server.exe` instead of `audiobridge.exe`, and update shortcuts.
   Later updates can use **App updates**.
 - **Android:** **App updates** or install the new APK over the older one.
-  The 0.4.0 release also publishes the identical legacy-named
+  The 0.4.1 release also publishes the identical legacy-named
   `AudioBridge-Android.apk` for older updaters.
 - **Linux server:** official portable CPU bundles support **App updates**;
   GPU/custom bundles, package-managed installs and Linux clients update manually.
@@ -156,17 +156,12 @@ publisher instructions.
   [separate virtual-speaker driver](windows/driver/README.md)
 - [Linux server parity](linux/PARITY.md) and [regression tests](tests/README.md)
 
-AudioBridge 0.4.0 adds encrypted window and display video streaming across
-Windows, Linux, and macOS servers and Android, iOS, macOS, and Linux clients,
-a top-level **Video sharing** switch on the server, and optional remote mouse
-and game controller input. See the [0.4.0 release notes](RELEASE_NOTES.md).
+AudioBridge 0.4.1 builds on 0.4.0 (encrypted window and display video streaming
+across Windows, Linux, and macOS servers and Android, iOS, macOS, and Linux
+clients, top-level **Video sharing** toggle, and optional remote mouse and game
+controller input) by keeping the Android client connected in the background on
+Back navigation and adding explicit server `[NET]` disconnect-reason logging.
+See the [0.4.1 release notes](RELEASE_NOTES.md).
 
-The 0.4.0 release rebuild passed 14 Windows native CTest suites plus live GPU
-`window_stream_test`, 75 Windows desktop UI scenarios, 110 Flutter tests,
-Android release unit tests, all seven Linux client/server CPU/CUDA CI jobs,
-the macOS server and client builds, and the iOS simulator build. The macOS
-packages were compiled on a hosted Intel Mac for Apple Silicon support and
-their architectures/version metadata were checked. Physical Apple-device audio
-and video, Bluetooth hardware, real-GPU inference on Linux, notarization, and
-audible quality remain unverified. See [validation history](REVIEW.md) and the
-[published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0).
+See [validation history](REVIEW.md) and the
+[published release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1).

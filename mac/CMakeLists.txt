@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AudioBridgeServer VERSION 0.4.0 LANGUAGES C CXX OBJCXX)
+project(AudioBridgeServer VERSION 0.4.1 LANGUAGES C CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

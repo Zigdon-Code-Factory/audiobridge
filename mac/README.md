@@ -1,7 +1,7 @@
 # AudioBridge Server for macOS
 
 This is the native C++ **sender/server**, not the
-[Flutter macOS client](../flutter_app/macos/README.md). AudioBridge 0.4.0
+[Flutter macOS client](../flutter_app/macos/README.md). AudioBridge 0.4.1
 includes an Apple Silicon build, low-delay Opus audio streaming, hardware
 H.264 window/display streaming via ScreenCaptureKit and VideoToolbox, per-device
 Admin/Read-only permissions, and optional remote mouse control.

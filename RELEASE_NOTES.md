@@ -1,11 +1,38 @@
-# AudioBridge 0.4.0
+# AudioBridge 0.4.1
+
+A patch release fixing unintended Android disconnects on Back navigation and
+improving server disconnect diagnostics. Android build 21 retains the
+application ID and existing signing identity.
+
+## Fixed in 0.4.1
+
+- **Android Back navigation no longer drops the session:** pressing Back or
+  using the system Back gesture while connected (or connecting/pairing) now
+  moves **AudioBridge Client** to the background instead of destroying
+  `MainActivity`, which previously tore down Bluetooth SCO routing and left the
+  background session orphaned. Disconnecting now happens only when you tap
+  **Disconnect** in the app or **Stop** in the streaming notification.
+- **Notification tap reuses the active screen:** tapping the Android foreground
+  streaming notification now brings the existing `MainActivity` task forward
+  with `SINGLE_TOP | CLEAR_TOP` instead of spawning a fresh disconnected UI
+  instance over an active session.
+- **Server disconnect reason logging:** Windows, Linux, and macOS servers now
+  log explicit `[NET]` reasons when a client disconnects (clean disconnect,
+  client re-handshake/reconnect, handshake failure, inactivity timeout, or
+  revoked/removed peer).
+
+Existing pairings and settings are retained; no protocol or audio format change
+is required. All standard asset names and the legacy Android APK alias are
+retained. iOS remains source-build only. See [validation history](REVIEW.md).
+
+## AudioBridge 0.4.0
 
 A major feature release adding low-latency **window and display video streaming**,
 a top-level **Video sharing** toggle on the server, and optional **remote mouse
 and game controller input** alongside existing encrypted audio streaming.
 Android build 20 retains the application ID and existing signing identity.
 
-## New in 0.4.0
+### New in 0.4.0
 
 - **Window and display video streaming:** stream any PC window or display over
   the existing encrypted DTLS session while audio continues uninterrupted.

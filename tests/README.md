@@ -1,6 +1,6 @@
 # Regression tests
 
-Current release baseline: **0.4.0** (Android build 20). Tests separate shared
+Current release baseline: **0.4.1** (Android build 21). Tests separate shared
 native logic, platform integration, UI fixtures and physical-device checks.
 See [REVIEW.md](../REVIEW.md) for recorded release results and limitations;
 the commands below are for reproducing them, not a claim that all hardware

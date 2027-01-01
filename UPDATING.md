@@ -1,8 +1,8 @@
 # Updates and release versions
 
-Current release: **0.4.0 / Android build 20**.
+Current release: **0.4.1 / Android build 21**.
 See [downloads and setup](README.md) and the
-[official GitHub release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.0).
+[official GitHub release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1).
 
 ## Using the update buttons
 
@@ -28,8 +28,8 @@ See [downloads and setup](README.md) and the
 - **iOS/iPadOS:** build and reinstall with the same bundle ID and signing team;
   no published IPA or in-app updater is available. See [iOS build guide](flutter_app/ios/README.md).
 - **Upgrading Windows from 0.3.0 or earlier** requires one manual installation because 0.3.1 renamed the executable and release archive (`audiobridge-server.exe`, `AudioBridge-Server-Windows-x64.zip`). Close the app, back up settings and pairings, extract the full Windows ZIP over your existing folder, launch `audiobridge-server.exe`, and update pinned shortcuts. Remove the obsolete `audiobridge.exe` after confirming the upgrade. Future releases from 0.3.1 onward can use **App updates** as usual.
-- **Android 0.3.0** can upgrade to 0.4.0 via **App updates** because the release publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
-- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.4.0 using **App updates**.
+- **Android 0.3.0** can upgrade to 0.4.1 via **App updates** because the release publishes a compatibility `AudioBridge-Android.apk` alongside `AudioBridge-Client-Android.apk`.
+- **Linux server 0.3.0** portable CPU bundles already use `audiobridge-server` and can upgrade to 0.4.1 using **App updates**.
 - Older versions without update buttons need one manual installation of a current release.
   Update the phone and PC separately. The updater never installs or changes a
   microphone driver, VB-CABLE, Windows defaults, or another device's permissions.
@@ -92,9 +92,9 @@ closing AudioBridge and confirming the update succeeded.
 
 ## Versioning and signing
 
-The public release is **0.4.0**, following the 0.3.x series. Intermediate local
-builds used `1.0.x` display names. Android 0.4.0 has
-`versionCode` **20**, higher than the previous build 19, so changing the display
+The public release is **0.4.1**, following the 0.4.0 release. Intermediate local
+builds used `1.0.x` display names. Android 0.4.1 has
+`versionCode` **21**, higher than the previous build 20, so changing the display
 version does not require uninstalling or clearing app data. Future releases must
 increase both the semantic version and Android build number.
 
