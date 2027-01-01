@@ -738,6 +738,9 @@ class MainActivity : FlutterActivity() {
                     call.argument<Int>("kind") ?: 0,
                     call.argument<Number>("source")?.toLong() ?: 0L,
                     call.argument<Number>("stream")?.toLong() ?: 0L))
+                "moveToBackground" -> {
+                    result.success(moveTaskToBack(true))
+                }
                 "sendKeepalive" -> {
                     nativeSendKeepalive()
                     result.success(null)

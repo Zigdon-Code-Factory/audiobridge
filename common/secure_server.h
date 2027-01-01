@@ -107,6 +107,7 @@ class SecureServer {
                 continue;
             if (p.phase == Phase::Active) {
                 if (now - p.lastPacket > std::chrono::seconds(5)) {
+                    printf("[NET] Peer %s (%s) timed out (no packet for 5s)\n", p.name.c_str(), p.endpoint.c_str());
                     p.dead = true;
                     continue;
                 }
@@ -157,6 +158,7 @@ class SecureServer {
             if (item.second->id == id) {
                 auto &p = *item.second;
                 if (p.phase == Phase::Active) {
+                    printf("[NET] Peer %s (%s) revoked\n", p.name.c_str(), p.endpoint.c_str());
                     uint8_t cmd = 3;
                     send(p, 3, &cmd, 1);
                 }
@@ -355,8 +357,10 @@ class SecureServer {
             memcpy(packet.data() + 16, data, len);
         if (p.dtls->send(packet.data(), len + 16) != int(len + 16)) {
             // A video burst can exhaust socket buffers briefly; that must not end the audio.
-            if (type != VideoProtocol::dataType && ++p.sendErrors >= 5)
+            if (type != VideoProtocol::dataType && ++p.sendErrors >= 5) {
+                printf("[NET] Peer %s (%s) dropped after 5 DTLS send errors\n", p.name.c_str(), p.endpoint.c_str());
                 p.dead = true;
+            }
         } else
             p.sendErrors = 0;
     }
@@ -531,9 +535,10 @@ class SecureServer {
                 if (cmd == 1 || cmd == 2) {
                     p.paused = cmd == 1;
                     events_.push_back({Kind::Pause});
-                } else if (cmd == 3)
+                } else if (cmd == 3) {
+                    printf("[NET] Peer %s (%s) sent CTRL_DISCONNECT\n", p.name.c_str(), p.endpoint.c_str());
                     p.dead = true;
-                else if (cmd >= 0x10 && cmd <= 0x12) {
+                } else if (cmd >= 0x10 && cmd <= 0x12) {
                     uint8_t request[16]{};
                     request[8] = 16;
                     request[12] = cmd;

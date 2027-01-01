@@ -1601,33 +1601,48 @@ class _AudioBridgePageState extends State<AudioBridgePage> with SingleTickerProv
 
   // --- UI ---
 
+  /// While connected (or mid-transition) on Android, swiping/pressing Back
+  /// backgrounds the task instead of finishing MainActivity and orphaning the
+  /// foreground audio session. Disconnecting only happens via Disconnect/Stop.
+  bool get _backgroundOnBack =>
+      defaultTargetPlatform == TargetPlatform.android &&
+      _state != ConnectionState_.disconnected;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      backgroundColor: cs.surface,
-      appBar: AppBar(
-        title: const Text('AudioBridge Client · 0.4.0'),
-        // The in-app updater installs APKs on Android only.
-        actions: [if (defaultTargetPlatform == TargetPlatform.android) IconButton(
-          tooltip: 'App updates',
-          icon: const Icon(Icons.system_update_rounded),
-          onPressed: () => showDialog<void>(context: context, builder: (context) => AppUpdateDialog(
-            beforeInstall: () async {
-              await _disconnect();
-              return mounted && _state == ConnectionState_.disconnected;
-            },
-          )),
-        )],
-      ),
-      body: SafeArea(
-        child: _state == ConnectionState_.disconnecting ||
-                _state == ConnectionState_.disconnectFailed
-            ? _buildShutdownView(cs)
-            : _state == ConnectionState_.connected
-            ? _buildConnectedView(cs)
-            : _buildMainView(cs),
+    return PopScope(
+      canPop: !_backgroundOnBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _backgroundOnBack) {
+          _channel.invokeMethod<void>('moveToBackground').catchError((Object _) {});
+        }
+      },
+      child: Scaffold(
+        backgroundColor: cs.surface,
+        appBar: AppBar(
+          title: const Text('AudioBridge Client · 0.4.0'),
+          // The in-app updater installs APKs on Android only.
+          actions: [if (defaultTargetPlatform == TargetPlatform.android) IconButton(
+            tooltip: 'App updates',
+            icon: const Icon(Icons.system_update_rounded),
+            onPressed: () => showDialog<void>(context: context, builder: (context) => AppUpdateDialog(
+              beforeInstall: () async {
+                await _disconnect();
+                return mounted && _state == ConnectionState_.disconnected;
+              },
+            )),
+          )],
+        ),
+        body: SafeArea(
+          child: _state == ConnectionState_.disconnecting ||
+                  _state == ConnectionState_.disconnectFailed
+              ? _buildShutdownView(cs)
+              : _state == ConnectionState_.connected
+              ? _buildConnectedView(cs)
+              : _buildMainView(cs),
+        ),
       ),
     );
   }

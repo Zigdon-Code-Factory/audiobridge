@@ -1240,4 +1240,34 @@ void main() {
       }, reducedMotion: true);
     },
   );
+
+  testWidgets(
+    'Android Back backgrounds app while connected and only disconnects via Disconnect',
+    (tester) async {
+      await withConnectedApp(tester, (native) async {
+        expect(find.text('Streaming'), findsOneWidget);
+        final popScopeFinder = find.byWidgetPredicate((w) => w is PopScope);
+        final scopeConnected = tester.widget<PopScope<dynamic>>(popScopeFinder);
+        expect(scopeConnected.canPop, isFalse);
+
+        native.calls.clear();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        expect(native.calls, contains('moveToBackground'));
+        expect(native.calls, isNot(contains('disconnect')));
+        expect(find.text('Streaming'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Disconnect'));
+        await tester.tap(find.text('Disconnect'));
+        await tester.pumpAndSettle();
+
+        final scopeDisconnected = tester.widget<PopScope<dynamic>>(
+          popScopeFinder,
+        );
+        expect(scopeDisconnected.canPop, isTrue);
+      }, reducedMotion: true);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 }
