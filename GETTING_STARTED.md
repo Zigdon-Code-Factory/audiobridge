@@ -2,7 +2,8 @@
 
 Use **AudioBridge Client** to listen to audio from another computer on your
 local network. You can also send your device's microphone back to that computer
-for calls, games, and voice chat.
+for calls, games, and voice chat. With the server owner's permission you can
+also watch a window or display and use a mouse, touchpad or game controller.
 
 This guide covers all four available client platforms in **AudioBridge 0.4.1**:
 
@@ -13,11 +14,11 @@ This guide covers all four available client platforms in **AudioBridge 0.4.1**:
 - [Connect for the first time](#connect-for-the-first-time)
 - [Listen and adjust volume](#listen-and-adjust-volume)
 - [Use your microphone for calls](#use-your-microphone-for-calls)
+- [Watch a window or display](#watch-a-window-or-display)
 - [Reconnect, disconnect, and update](#reconnect-disconnect-and-update)
 - [Troubleshooting](#troubleshooting)
 
-There is no functional native Windows or web receiver yet. The Windows app
-is **AudioBridge Server**, not a client.
+Windows supports **AudioBridge Server** only. There is no web receiver.
 
 ## Before you install the client
 
@@ -26,26 +27,29 @@ is **AudioBridge Server**, not a client.
    [Linux server quickstart](SERVER_GETTING_STARTED.md#linux), or
    [macOS server quickstart](SERVER_GETTING_STARTED.md#macos).
 2. Connect the computer and your receiving device to the same trusted local
-   network. Either device can be connected by Ethernet or Wi-Fi; they must
-   be able to reach each other. An isolated guest Wi-Fi network may block this.
+   network over Ethernet or Wi-Fi. An isolated guest network may block this.
 3. If a server firewall asks, allow AudioBridge on your trusted local network.
-   Discovery uses UDP port 4011, and the encrypted audio session uses UDP
-   port 4012. You do not need internet-facing port forwarding.
+   Discovery uses UDP 4011, including when you enter an IP address. The
+   encrypted session uses UDP 4012 for audio, video and controls. No port
+   forwarding is needed.
 4. On Windows/Linux, select the source in **Audio I/O**. For music, games or
    other computer playback, use system loopback and the playback device where
-   that audio goes. On macOS, the server captures the default input; system
+   that audio goes. On macOS, the server captures the default input. System
    playback requires a virtual loopback input configured on the Mac.
+5. **For listening only**, leave microphone permission off on the client.
+   Android, iOS and macOS can start capture on connection. For calls,
+   [choose a separate microphone destination](SERVER_GETTING_STARTED.md#set-up-microphone-return-for-calls)
+   before pairing so your voice stays out of the audio sent to listeners.
 
-Download the client for your **receiving device**, not the server computer.
-Official packages are on the [latest release page](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest).
+Download the client for your **receiving device** from the
+[0.4.1 release page](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1).
 Compare the downloaded file's SHA-256 with its entry in `SHA256SUMS.txt`
 from that release. See [download verification](#verify-a-downloaded-file).
 
 ## Android
 
-**Requirements:** a compatible Android phone or tablet (API 24 or above with
-the current Flutter tooling; Android 8.1/API 27 or newer is recommended for
-low-latency playback).
+Use an Android phone or tablet running Android 7.0 (API 24) or newer.
+Android 8.1 (API 27) or newer is recommended for low-latency playback.
 
 1. Download [AudioBridge-Client-Android.apk](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.1/AudioBridge-Client-Android.apk)
    to your phone. This is version 0.4.1, build 21. The identical legacy-named
@@ -53,41 +57,48 @@ low-latency playback).
 2. Open the APK from your Downloads or Files app. If Android asks, grant that
    installer source permission to install apps and confirm the normal system
    installation dialog. You can revoke the installer-source permission later.
-   If an older release is already installed, install over it rather than
-   uninstalling so the existing pairing data is preserved.
+   Install over an older release to preserve pairing data.
 3. Open **AudioBridge Client** from the app launcher. Allow microphone access
-   if you want to send your mic to the PC. Nearby devices/Bluetooth permission
-   is needed for supported headset routes; notification permission enables
-   streaming controls in Android's notification area.
+   if you want to send your mic to the PC. Allow **Nearby devices** for
+   Bluetooth routing on Android 12+ and **Notifications** for streaming
+   controls on Android 13+.
 4. Tap **Scan for Servers**, select your PC, and follow the
-   [first-pair steps](#connect-for-the-first-time). Check the mic indicator:
-   microphone capture may start automatically when you connect if eligible.
+   [pairing steps](#connect-for-the-first-time). Check the mic indicator on
+   the [connected screen](docs/images/android-client.png) because capture
+   may start automatically when you connect.
 
 You can listen to the PC through your phone's speaker, wired headphones, or
 Bluetooth headset. The default automatic mic selection can use a connected
-Bluetooth headset; choose **Mic: Phone** for the phone's built-in microphone
-or **Mic: Bluetooth** for the headset mic. A Bluetooth microphone can switch
+Bluetooth headset. Choose **Mic: Phone** for the phone's built-in microphone
+or **Mic: Bluetooth** to request the headset mic. If Android cannot select
+it, recording can use another input. Verify the route with a mic check
+before a call. A Bluetooth microphone can switch
 the headset to a hands-free profile with lower playback fidelity. Supported
 Android headsets can toggle soft microphone mute with a double-tap gesture.
 
-Android supports a foreground streaming service with notification controls
-and recording while you switch apps or lock the device, subject to Android's
-permissions and audio routing. Use **App updates** for future upgrades.
+**Back keeps your session running in 0.4.1.** On the main screen, pressing
+Back or using the Back gesture while connecting, pairing or connected sends
+the app to the background. Playback and microphone capture can continue,
+even with the screen locked. Tap the streaming notification to return.
+During pairing or when the notification is unavailable, reopen the app
+from Recents or the launcher. To end the session, tap **Disconnect** or
+**Stop** in the notification.
+
+Use **App updates** for future upgrades.
 See the [Android client documentation](flutter_app/README.md#android-install-and-use)
 for the development build and additional details.
 
 ## iPhone and iPad
 
-**Requirements:** iOS/iPadOS 13 or newer (project deployment target), a Mac
+You need iOS/iPadOS 13 or newer (project deployment target), a Mac
 with Xcode, Git, Flutter and CMake 3.21+, and an Apple developer signing team
 (a Personal Team can be used for local testing).
 
 There is currently **no App Store download, TestFlight release or signed IPA**.
-Version 0.4.1 includes the iOS client source; you must build and sign it on a
-Mac. The simulator build passed release validation, but physical iPhone
-installation and audio still require target-device testing.
+Build and sign the 0.4.1 client from source on a Mac. The simulator build
+passed release validation. Physical device behavior still needs testing.
 
-1. Install Xcode and the [Flutter SDK](https://docs.flutter.dev/get-started/install/macos/mobile-ios),
+1. Install Xcode and the [Flutter SDK](https://docs.flutter.dev/install),
    and install CMake (for example, `brew install cmake`). Check your setup with
    `flutter doctor -v`.
 2. Get a checkout of the current release, prepare Flutter, and open the Xcode
@@ -106,29 +117,29 @@ installation and audio still require target-device testing.
    a unique identifier. Use the same team and identifier for later builds.
 4. Connect your unlocked iPhone/iPad to the Mac, trust the computer if asked,
    and enable Developer Mode if required on your iOS version. Select the
-   physical device in Xcode, or run `flutter devices` and install from the
-   `flutter_app` directory:
+   physical device in Xcode. To install from Terminal, run `flutter devices`
+   and use the device ID in this command from the `flutter_app` directory.
 
    ```bash
    flutter run --release -d DEVICE_ID
    ```
 
-   Replace `DEVICE_ID` with the ID reported by Flutter. Follow any normal
-   iOS developer-signing confirmation. Personal Team provisioning normally
-   expires after seven days; rebuild and sign again to renew it.
+   If prompted, trust the developer certificate under **Settings > General >
+   VPN & Device Management**. Personal Team provisioning normally
+   expires after seven days. Rebuild and sign again to renew it.
 5. Launch **AudioBridge Client** and allow Local Network access. Allow
    Microphone access if you want to return your voice. You can change these
    permissions later in iOS Settings.
 6. Tap **Add PC by IP address**, enter your server's local IPv4 address, tap
-   **Find PC**, and select the discovered server. iOS uses direct-IP discovery instead of
-   network broadcast. See [find the server IP](#find-the-server-ip-address)
+   **Find PC**, and select the discovered server. iOS probes known IP
+   addresses directly. See [find the server IP](#find-the-server-ip-address)
    if you do not know the address.
 7. Follow the [first-pair steps](#connect-for-the-first-time). Recent server
    addresses are remembered for subsequent scans. Update the saved address
    if the PC's address changes. Check the mic indicator when you connect.
 
 Choose Auto, Phone (built-in microphone) or Bluetooth mic from the connected
-screen. Bluetooth headset audio is managed by iOS and the active route; a
+screen. Bluetooth headset audio is managed by iOS and the active route. A
 headset mic needs a hands-free-capable connection. The app declares background
 audio support, but lock-screen, route recovery and hardware behavior are not
 release-certified. Android notification controls and Android headset gestures
@@ -140,26 +151,25 @@ reinstalling with the same signing identity.
 
 ## macOS
 
-**Requirements:** macOS 12 or newer and an Apple Silicon Mac (M-series chip)
-for the supported arm64 client download. Its universal app includes an
-Intel slice, but Intel runtime behavior has not been release-validated.
+The supported arm64 download requires macOS 12 or newer and an Apple Silicon
+Mac (M-series chip). The app includes an Intel slice. Intel runtime behavior
+has not been release-validated.
 
 1. Download [AudioBridge-Client-macOS-arm64.zip](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.1/AudioBridge-Client-macOS-arm64.zip).
    Do not download the similarly named macOS **Server** archive unless this
    Mac is the computer sending audio.
 2. Verify the archive and extract it in Finder. Move the extracted
    **AudioBridge Client.app** into Applications or another folder you own.
-3. Open the app. The current download is non-notarized; follow macOS's normal
+3. Open the app. The current download is non-notarized. Follow macOS's normal
    app-opening/security prompts. Allow Local Network access if requested,
    and grant microphone access if you plan to send your voice.
 4. Click **Scan for Servers** or **Add PC by IP address**. Select the PC, then
    follow the [first-pair instructions](#connect-for-the-first-time).
 5. Playback uses the Mac's default sound output. To listen through speakers,
-   headphones, or AirPods, choose the device in macOS System Settings > Sound
-   > Output. The app's independent **App volume** slider still controls the
-   received stream.
+   headphones, or AirPods, choose the device in **System Settings > Sound >
+   Output**. The **App volume** slider controls the received stream.
 
-The shared UI uses some phone-oriented mic labels: **Mic: Phone** selects a
+The shared UI uses some phone-oriented mic labels. **Mic: Phone** selects a
 built-in Mac microphone, Auto uses the system default input, and Bluetooth
 selects an available Bluetooth input. Check the mic indicator on connection
 and reconnection, as capture may start automatically if eligible. If input
@@ -173,7 +183,7 @@ for local source builds and the current validation limits.
 
 ## Linux
 
-**Requirements:** a graphical x86-64 Linux desktop, GTK 3, and a working
+You need a graphical x86-64 Linux desktop, GTK 3, and a working
 PulseAudio-compatible audio service (PulseAudio or PipeWire with
 `pipewire-pulse`). The released versions are distro-specific.
 
@@ -185,9 +195,8 @@ PulseAudio-compatible audio service (PulseAudio or PipeWire with
    | Debian 12 x64 | [audiobridge-client-debian-12-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.1/audiobridge-client-debian-12-x64.tar.gz) |
    | Arch Linux x64 | [audiobridge-client-arch-x64.tar.gz](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.1/audiobridge-client-arch-x64.tar.gz) |
 
-2. Install missing runtime packages if needed (not the full Flutter build
-   toolchain). For the existing desktop audio service, ensure `pactl info`
-   works; install the distro's `pactl` utility if necessary.
+2. Install missing runtime packages for your distribution. Run `pactl info`
+   to check the desktop audio service.
 
    | Distribution | Command for missing runtime packages |
    | --- | --- |
@@ -208,14 +217,13 @@ PulseAudio-compatible audio service (PulseAudio or PipeWire with
    ```
 
    Replace the archive name for Debian or Arch. Keep the bundle's `lib/`,
-   `data/` and licenses with its executable. Launch as your normal desktop
-   user, not as root.
+   `data/` and licenses with its executable. Launch as your normal desktop user.
 4. Click **Scan for Servers**. If your PC is not listed, choose **Find server
-   by IP address**, enter its LAN IPv4 address, and click **Find**. Select the server and
-   complete pairing.
+   by IP address**, enter its LAN IPv4 address, and click **Find**. Select
+   the server and [complete pairing](#connect-for-the-first-time).
 5. Playback uses the default system output. Choose your speakers or headset
-   in your desktop sound settings. Unlike the other clients, the Linux
-   microphone is **off until you explicitly enable it on each connection**.
+   in your desktop sound settings. The Linux microphone starts **off on
+   every connection**.
 
 Under **Client microphone source** choose System default, Local
 (non-Bluetooth), or Bluetooth. For a Bluetooth microphone, enable the
@@ -223,9 +231,9 @@ headset's mic-capable profile in the system sound settings first. Use
 **Mute microphone** for soft mute, or click the main Mic button to stop
 capture. After changing the default input, stop and restart capture.
 
-Future updates are manual: close the client, replace the complete bundle,
+To update manually, close the client, replace the complete bundle,
 and retain its data under `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-client/`.
-Other distributions and ARM64 require a compatible source build; see the
+Other distributions and ARM64 require a compatible source build. See the
 [Linux client development and runtime guide](flutter_app/linux/README.md).
 
 ## Connect for the first time
@@ -239,20 +247,22 @@ Other distributions and ARM64 require a compatible source build; see the
    approve** (look for **Review pairing** if the request is not visible).
    If the codes differ or the request is unexpected, deny it. If the request
    expires, start a fresh connection and compare the new codes.
-4. Wait for the connected screen. Audio and control traffic now use the
-   authenticated encrypted connection; no plaintext-audio mode is available.
-5. Play a sound on the sending computer to verify that you can hear it on
-   the client. New Windows/Linux pairings start **Read only**, which is
-   enough to listen and use the eligible microphone. Only the server owner
-   can grant Admin under **Devices** if you also need PC settings/media control.
+4. Wait for the connected screen and check the microphone status. For
+   listening only, keep microphone permission off or stop capture. Android,
+   iOS and macOS may start or resume capture automatically.
+5. Play a sound through the server's selected source and listen on the
+   client. Every server starts new pairings at **Read only**. This allows
+   listening, local controls and eligible mic return. The server owner can
+   [grant Admin](SERVER_GETTING_STARTED.md#manage-devices-and-permissions)
+   for video, media controls and supported PC settings.
 
-Up to eight clients can receive the same stream independently. They are not
-speaker-synchronized; the first connected client owns microphone return.
+Up to eight clients can listen independently over encrypted connections.
+Playback is not synchronized across devices. The first connection owns mic return.
 
 ### Find the server IP address
 
 Find the active network interface's local **IPv4 address** on the computer
-running the server (not the client and not your public internet IP):
+running the server.
 
 - **Windows:** open Command Prompt or PowerShell, run `ipconfig`, and look for
   the IPv4 Address under the active Wi-Fi or Ethernet adapter.
@@ -273,67 +283,83 @@ selected automatically. Android uses broadcast discovery and recent servers.
   raw PCM, 2.5 ms frames and a 10 ms client jitter target.
 - On the connected client screen, use **App volume** and the speaker/mute
   button. The app gain is independent of your device's system volume, so
-  check both if sound is quiet. The speaker button mutes your own playback,
-  not the sound being captured on the server.
+  check both if sound is quiet. The speaker button mutes only your playback.
 - Use your device's sound settings to choose a speaker or headphones. If
   multiple devices connect, they can each adjust their own volume/mute.
 - Tap the latency indicator for a **Latency Breakdown**. It provides an
-  estimate of network, capture and queued/output buffering, not a direct
-  measurement of end-to-end audible latency.
-- If sound cuts out, increase the server's jitter target a little at a time
-  on Windows/Linux under stream tuning. For example, try 20–40 ms rather
-  than the default 10 ms on bursty Wi-Fi. More buffering trades latency for
-  stability; actual performance depends on your devices and network.
+  estimate of network, capture and playback delays.
+- If sound cuts out on Wi-Fi, try 20–40 ms under
+  **Audio I/O > Stream tuning > Playback buffer** on Windows/Linux or
+  **Jitter Buffer** on macOS. More buffering can smooth out dropouts and
+  adds delay.
 
 ## Use your microphone for calls
 
-Microphone return is optional. Android, iOS and macOS may start or resume
-microphone capture automatically on connection, so check the mic status if
-you only intend to listen. Linux requires explicit activation each time.
+The first connected client gets exclusive mic return, even with **Read only**
+access. If you see **Mic on first phone** or **Mic on another client**,
+disconnect the client that owns the mic to pass it to the next oldest
+connection. Muting the mic keeps it assigned to the same client.
 
-1. The server must be routing client mic return to an appropriate destination.
-   Make sure **PC microphone passthrough** is not replacing the client mic on
-   a Windows/Linux server if you want to use the remote microphone.
-2. On the client, grant the operating system mic permission if required.
-   Pick the microphone source and use the **Mic Off** / **Mic On** button
-   to start or stop capturing. Read the status underneath it: a soft-muted
-   mobile microphone may display Mic Off but retain its capture route.
-   If the status says it is muted, tapping the mobile mic button unmutes;
-   tap again to stop capture, or disconnect to end the session.
-3. Set the mic destination on the **sending computer**, not on the receiver:
+1. On a Windows/Linux server, turn off **Audio I/O > Use a PC microphone**
+   to use the client's mic. Configure the destination on the sending computer.
 
    | Server platform | Calling application's microphone |
    | --- | --- |
-   | Windows | Select CABLE Input as AudioBridge's mic destination (with [VB-CABLE configured](windows/VOICE_EFFECTS.md#one-cable-setup)); choose **CABLE Output** in the calling app. Alternatively use **AudioBridge Microphone** when its optional signed driver/service is working. |
-   | Linux | Select the server's **AudioBridge Microphone** virtual destination, then choose **AudioBridge Microphone** in the calling app. See [Linux call routing](linux/README.md#stream-and-receive-microphone-audio). |
-   | macOS | The current server sends mic return to its default audio output. Configure an appropriate separate virtual audio route to expose that signal to the calling app; there is not yet a built-in virtual microphone. See [macOS routing](mac/README.md#audio-routing-and-pairing). |
+   | Windows | Set the server destination to **CABLE Input** and choose **CABLE Output** in the calling app. See [VB-CABLE and the optional driver](SERVER_GETTING_STARTED.md#windows-microphone-routing). |
+   | Linux | Choose **AudioBridge Microphone** on the server and in the calling app. See [Linux call routing](SERVER_GETTING_STARTED.md#linux-microphone-routing). |
+   | macOS | The server plays mic audio through its default output. Use a [separate virtual route](SERVER_GETTING_STARTED.md#macos-microphone-routing) to feed your calling app. |
 
-4. Speak into the selected microphone and check the server's mic meter (where available) and
-   your calling application's input meter. Use headphones where possible to
-   avoid echo, and keep the microphone destination out of the audio being
-   captured and sent back to you. Noise cleanup is not echo cancellation.
+2. On the client, allow microphone access and choose a mic source. Check the
+   status before tapping **Mic Off** to start or **Mic On** to stop capture.
+   Linux starts with capture off on every connection.
+3. Speak and check your calling app's input meter. Use headphones and keep
+   mic audio out of the playback source the server sends back to you.
 
-Only the first connected client can return microphone audio. If you see
-**Mic on first phone** or **Mic on another client**, that client owns the
-microphone path. When it disconnects, the oldest remaining connection becomes
-eligible. Read-only permission does not prevent eligible mic return. On
-Windows/Linux, use **Audio Processing** on the server to configure noise
-removal, gate and other effects, if needed.
+Soft mute keeps capture open. On Linux, use **Mute microphone** for silence
+or the main mic button to stop capture. On Android, iOS and macOS, **Mic Off**
+can also mean muted. If the status says **Microphone muted**, the first tap
+unmutes. Use **Disconnect** to end the session without unmuting.
+**Soft mute does not carry over to the next session.** An open mic can
+resume live on reconnect. To keep listening without sharing your mic,
+disable the client's microphone permission before reconnecting.
+
+## Watch a window or display
+
+1. Connect to the server. Ask its owner to grant your device **Admin** and
+   check **Video sharing** in the main server window. See the
+   [server setup and permissions](SERVER_GETTING_STARTED.md#share-a-window-or-display).
+2. On the connected client, choose **Watch a PC window** and select a window
+   or **Entire display** in the [source list](docs/images/android-window-picker.png).
+   Audio continues from the server's selected source.
+3. Open **Video options** to adjust quality and frame rate or turn on
+   **Show latency**. Try **Data saver** on busy Wi-Fi. **Keep in view**
+   can move a window or bring it to the front on the sending computer.
+4. To stop watching, use Back to exit full screen, return to the window list
+   and leave the viewer. Your audio session stays connected.
+
+For input, the server owner must also enable **Allow remote control**.
+Choose **Use as touchpad** in the viewer. On a phone or tablet, slide to
+move, tap to click and slide two fingers to scroll. On a desktop, move and
+click over the picture. For games, connect a supported USB or Bluetooth
+controller to the client and keep the viewer active. Windows and Linux
+servers can receive controller input automatically while you watch, even
+with touchpad mode off.
 
 ## Reconnect, disconnect, and update
 
 - Next time, choose the PC under **Recent** or scan again. A remembered valid
   pairing reconnects without another code approval. Repeat pairing if it has
-  been revoked or expired; do not approve mismatching codes.
-- Use **Disconnect** on the connected screen when done. This stops playback,
-  microphone return and the encrypted session. If an operation reports an
-  unknown state, retry stopping the microphone/disconnecting; if the state
-  remains uncertain, quit the Mac/Linux client, close the iOS app from the
-  app switcher, or stop AudioBridge Client from Android's app settings. To
-  revoke trust, remove that pairing from the server's paired-device list.
+  been revoked or expired. Approve only matching codes.
+- Use **Disconnect** on the connected screen to stop playback, video and
+  microphone return. On Android, Back on the main screen leaves the session
+  running. Tap **Stop** in the streaming notification to disconnect.
+- If you see **Shutdown not confirmed**, audio or the mic may still be on.
+  Choose **Stop audio and retry disconnect**. If that fails, quit the Mac
+  or Linux client, close the iOS app from the app switcher, or force stop
+  AudioBridge Client from Android app settings.
 - Android can update with **App updates**. macOS and Linux clients are
-  updated manually by replacing the app/bundle with a newer release;
-  iOS/iPadOS is updated by rebuilding and signing with the same identity.
+  updated manually by replacing the app/bundle with a newer release.
+  Update iOS/iPadOS by rebuilding and signing with the same identity.
   Keep app settings, identity and saved pairing data separate from runtime
   files. See [update and data retention instructions](UPDATING.md).
 
@@ -341,16 +367,18 @@ removal, gate and other effects, if needed.
 
 | What you see | What to check |
 | --- | --- |
-| No servers found | Confirm the server is running, both devices are on the same reachable LAN, and the server firewall permits UDP 4011/4012 on that LAN. iOS requires the server's IPv4 address; macOS/Linux can try direct-IP discovery. Check for guest-network isolation, a VPN that prevents local access, or Local Network permission denial on Apple devices. |
+| No servers found | Check the trusted LAN, UDP 4011, guest isolation, VPN settings and Apple Local Network access. Use the [server IPv4 address](#find-the-server-ip-address) on iOS, macOS or Linux. For the first Android scan, allow local broadcasts. |
 | Pairing code expired or did not match | Cancel/deny and reconnect. Approve only when both screens display the same code. |
-| Connection fails or repeatedly times out | Confirm the server has room for another receiver and UDP 4012 is accessible; use compatible current versions. If the saved pairing is no longer valid, re-pair with a fresh code. |
+| Server found but connection fails or drops | Check UDP 4012, available receiver slots and the [server disconnect log](SERVER_GETTING_STARTED.md#updates-and-troubleshooting). Update both apps. If pairing expired, compare a fresh code. |
 | Connected but silent | Play a known audio source on the PC, check the capture source and server meter, then check client App volume, mute, system volume and selected output device. |
 | Choppy audio or high delay | Check Wi-Fi quality/congestion and system load. On Windows/Linux, try a higher jitter target for dropouts or a lower one for excess buffering when the link is stable. |
-| Bluetooth playback sounds muffled | The Bluetooth mic may have selected a hands-free route. Try the phone/Mac's built-in mic instead, or turn off mic return for listening and reselect the normal headset output. |
+| Bluetooth playback sounds muffled | The Bluetooth mic may have selected a hands-free route. Try the built-in mic or turn off mic return and reselect the normal headset output. |
 | Mic unavailable or waiting for input | Check microphone ownership, OS permission, selected input source/profile and device connection. Stop/start capture or disconnect/reconnect after fixing the input. |
 | Call app cannot hear the mic | Verify the server mic-return destination, local PC mic passthrough setting, virtual audio route, and the calling application's chosen recording input. |
-| PC settings/media buttons disabled | The server must support remote desktop controls and grant your client Admin. Read-only permits listening and eligible mic return; the macOS server does not offer those controls yet. |
-| Android APK will not install | Check Android version, the installer-source permission, and whether the existing app has the same signing identity. Do not uninstall the existing app as a first troubleshooting step; that can erase pairings/settings. |
+| PC settings or media buttons disabled | Check [Admin access](SERVER_GETTING_STARTED.md#manage-devices-and-permissions) and wait for current permission status. Mac servers support Spotify and Music controls. Change Mac audio settings on the Mac. |
+| Watch button missing or disabled | Check **Video sharing**, Admin access and [server capture requirements](SERVER_GETTING_STARTED.md#share-a-window-or-display). Up to two clients can watch at once. |
+| Picture works but input does not | Keep the viewer active, check **Allow remote control** and enable **Use as touchpad** for mouse input. Check the server's controller requirements. |
+| Android APK will not install | Check Android version, installer permission and signing identity. Uninstalling the app can erase pairings and settings. |
 | Mac client will not open or iOS app expired | Check the OS/architecture requirements and normal Apple signing prompts. Personal Team iOS builds require periodic re-signing. |
 | Linux client will not launch | Run `bundle/audiobridge-client` from Terminal for errors, check that the whole matching distro bundle is intact and that GTK 3/libpulse and the PulseAudio-compatible service are available. |
 
@@ -374,6 +402,5 @@ sha256sum audiobridge-client-ubuntu-24.04-x64.tar.gz
 ```
 
 Use the actual filename for your device. If the digest does not match the
-manifest entry, do not install that file; download it again from the official
-release. The manifest verifies integrity relative to that release, not an
-independent publisher signature.
+manifest entry, discard the file and download it again from the official
+release. The manifest checks file integrity against that release.

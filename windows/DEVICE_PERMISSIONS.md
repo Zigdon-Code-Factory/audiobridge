@@ -1,94 +1,105 @@
 # Per-device desktop controls (Windows and Linux)
 
-The local Windows or Linux server owner chooses **Read only** or **Admin**
-separately for every approved receiver under **Devices → Paired devices**.
-Android, iOS, macOS and Linux clients use the same permission-aware controls.
-Read only is the default for both new
-pairings and existing four-field peer records. Missing, unrecognized or differently
-cased role fields are read only. Existing installations therefore lose remote PC
-media control until the desktop owner explicitly grants Admin. This is an
-intentional safe migration, not a streaming incompatibility.
+On the Windows or Linux server, open **Devices & access** and use the role
+selector beside each paired device in **Devices**. Android, iOS, macOS and
+Linux clients use the same permissions. New pairings start **Read only**.
+Existing Admin grants survive upgrades. Older four-field records and missing,
+unrecognized or differently cased roles default to Read only.
 
-The fifth field of `approved_peers.txt` is exactly `admin` or `reader`:
-`clientId|clientName|lastConnected|v2:key|role`. The key remains private. Grants are
-bound to the authenticated ID and stored key, not the phone name, address or
-client-supplied role. Replacing a key resets its role to read only. Reconnects with
-the same key restore the role. Removing a pairing removes its grant. Role writes
-use a temporary file plus atomic replacement on Windows/Linux; a failed write
-restores the previous in-memory role and reports failure to the desktop selector.
-The peer store remains a local owner-controlled file, not a defense against other
-processes running as that same desktop user. The Windows store is beside the
-server executable; Linux stores it in `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/`.
-macOS server pairings do not have roles.
+- **Read only** allows listening, local volume and mute, pausing that client's
+  stream, requesting media metadata, viewing the settings snapshot and
+  disconnecting. The oldest connected client owns microphone return, even
+  with this role. Ownership passes to the next oldest when it disconnects.
+- **Admin** also allows PC media playback commands, changes to the shared
+  capture source, microphone destination, codec, packet duration, playback
+  buffer and selected [voice cleanup](VOICE_EFFECTS.md) controls. These changes
+  affect other clients. Selecting a recording device as the capture source can
+  stream a PC microphone to all listeners.
+- In **PC settings → PC microphone passthrough**, an Admin can switch the
+  selected PC microphone on or off, including turning it off after a device
+  disconnect. Without a saved selection the server can use the first
+  eligible recording device. Passthrough can remain active after the Admin
+  disconnects and resume on server restart. While running, it replaces
+  the client mic at the microphone destination. Model, rendering
+  device, gain and sample recording are also desktop settings.
 
-Readers can listen, adjust their own phone volume/mute/playback, use their own
-microphone/source (subject to existing first-phone ownership), request metadata
-and disconnect. Admin additionally controls PC media playback, capture mode,
-input/output choice, codec, frame duration, jitter target and voice cleanup.
-Under **PC settings → PC microphone passthrough**, an Admin client can turn the
-selected Windows/Linux microphone on or off. The desktop confirms the change and reports
-whether capture is running. If the microphone disconnects, the phone can still
-turn passthrough off. Choose the recording device locally on the server.
-Only the desktop has a role-edit API. No remote command edits pairings or roles,
-executes arbitrary code, accepts file paths or forwards generic GUI actions.
+The [macOS server](https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/mac/README.md)
+also supports roles and snapshots. Admin allows media commands, eligible
+video sharing and optional mouse control. Mac audio settings remain local
+(`settingsEditable: false`), and virtual controller output is unavailable.
 
-An Admin client on Android, iOS, macOS or Linux can also **watch any window or
-display** of the server, see all window titles, and restore or raise a window while the
-desktop **Video sharing** switch in the main server window is on. Switching **Video sharing**
-off stops active streams immediately, blocks window listing and capture, pauses remote input,
-and saves the setting on the PC. Grant Admin only to devices that may see everything on the PC.
-Requests and every video packet are checked against the current role and switch state, so
-revoking Admin or turning video sharing off ends the picture.
+## Video sharing and remote input
 
-Watching never includes control. The separate desktop switch **Allow remote control**,
-off by default and saved on the PC, lets every Admin client use the mouse in the window it
-is watching and connect a virtual controller. An Admin client that watches a whole
-display, or the AudioBridge window itself, can then click anything there, including these
-permissions, so treat it as handing over the mouse. No remote command changes the switch.
+**Video sharing** defaults to **on** on supported servers. Every Admin can
+see the list of shareable window titles, watch a listed window or display
+and request that a window be restored or raised. Each server allows
+two simultaneous viewers. On the client, choose **Watch a PC window**.
+**Keep in view** can change the window's position or stacking order on the PC.
+
+**Devices → Allow remote control** defaults to **off**. Turning it on permits
+all Admin viewers to use the real pointer in their watched window or display.
+It also permits a connected gamepad to appear as a virtual Xbox 360 controller
+on Windows (ViGEmBus installed separately) or Linux (write access to
+`/dev/uinput`). Games on the PC can receive that controller system-wide.
+Windows can block clicks on elevated windows or covered areas. Linux display
+capture requires X11. See the [Linux guide](https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/linux/README.md)
+for XWayland and input limitations.
+
+**Grant Admin only to trusted devices.** There is no protocol command to edit
+pairings, roles or the two switches. A viewer with mouse access to the desktop
+or AudioBridge window can click the permission controls themselves. Turn off
+**Allow remote control** to keep viewing available without mouse or controller
+input. Turn off **Video sharing** to stop active video, block listing and capture,
+and suspend input. The server saves the switches separately. Check both after
+a save error or before sharing again. Audio and Admin audio controls remain
+available with both switches off.
+
+## Saved permissions
+
+The fifth field of `approved_peers.txt` is exactly `admin` or `reader`.
+A record has the form `clientId|clientName|lastConnected|v2:key|role`.
+Keep this file private. Grants follow the authenticated ID and stored key.
+Replacing a key resets its role to Read only. Removing a pairing removes its
+grant. Pairings expire after 30 days without a connection. Windows and Linux
+use a temporary file and atomic replacement. A failed
+write restores the previous in-memory role and reports failure to the desktop
+selector. Other processes running as the desktop user can access this file.
+Windows stores it beside the executable and Linux uses
+`${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/`.
 
 ## Application and authorization
 
-Commands are accepted only inside an authenticated active DTLS session. Both old
-one-byte PC media commands and new settings requests pass through the same role
-check and bounded main-thread queue. Role/key/session/permission-generation checks
-run again immediately before application. A downgrade (even followed by a regrant)
-invalidates already queued writes. The local role setter and application are
-serialized; a write already executing completes before a subsequent downgrade.
-Revocation uses the same serialization and disconnects the peer. A failed removal
-write restores the saved pairing and role and reports failure; the live session
-may already be disconnected. The UI verifies saved-peer absence before announcing
-removal, including a late authoritative confirmation. Roles and
-settings are included in fresh encrypted snapshots; local role changes push a
-snapshot immediately when a snapshot is available. The GUI tick also publishes
-snapshots at most every 500 ms, including desktop-side changes.
+An active authenticated DTLS session is required. Legacy one-byte PC media
+commands and settings requests pass through the same role check and bounded
+main-thread queue. The server checks the role, key, session and permission
+generation again before applying the change. A downgrade invalidates queued
+writes even after a regrant. A write already executing finishes before a
+subsequent downgrade. Revoking a pairing also disconnects the peer. A failed
+removal write restores the pairing and role, though the session may already
+have ended. The UI checks the saved peer list before confirming removal.
+Role changes push an encrypted snapshot as soon as one is available.
 
-Audio mutations run on the existing GUI tick, never the receive thread. The DTLS
-mutex is released during application so stopping a capture thread cannot deadlock
-its final network send. PC media actions run on a temporary COM MTA worker and
-return their actual Windows media-session result to the GUI task. Linux uses
-MPRIS through the session D-Bus instead. Desktop device
-selection failures roll back, and an unavailable/fallback route is never reported
-as successful selection. Voice cleanup availability is reported independently of
-saved preferences; unavailable effects cannot be edited remotely.
+The GUI tick applies audio changes with the DTLS mutex released so a capture
+thread can finish its final send. On Windows, a COM MTA worker returns the
+media-session result to the GUI task. Linux uses MPRIS through the session
+D-Bus. Failed device selections roll back. The server reports voice cleanup
+availability separately from saved preferences and blocks remote edits when
+effects are unavailable.
 
 ## Wire protocol v1
 
-Existing audio, settings (0x08), session-status (0x0a), pause, microphone and
-metadata packets are unchanged. Old clients ignore the added packet types and
-continue streaming; already granted old clients can still use PC media controls.
-Old servers and the current macOS server do not publish control snapshots:
-current clients keep all PC editing and PC media controls disabled, with an
-update/permission explanation. Linux has supported the owner permission UI
-and remote-control contract since 0.3.0. The macOS client is distinct from the
-macOS server and can use Admin control against a capable Windows/Linux server.
+Servers without control snapshots leave current clients' PC editing and
+media controls disabled. Older clients ignore unknown packet types and
+can continue streaming. Legacy PC media commands still require Admin.
+Linux has supported the owner permission UI and remote audio controls
+since 0.3.0. Video and input support arrived in 0.4.0.
 
-Client-to-server packet **0x0b** has exactly 16 payload bytes: four little-endian
-32-bit fields, `requestId`, `settingsRevision`, `command`, `signedValue`.
+Client-to-server **0x0b** has 16 payload bytes encoding four little-endian
+32-bit fields (`requestId`, `settingsRevision`, `command`, `signedValue`).
 Maximum accepted rate is ten control requests per second per session, with a
-32-request global pending queue. Excess-rate packets are dropped rather than
-amplified; queue-full requests receive an explicit busy rejection. Phones allow
-one pending mutation, time out unconfirmed requests, and never automatically
-retry a mutation. No transport completion is treated as application success.
+32-request global pending queue. The server drops excess requests and
+returns a busy rejection when the queue is full. Clients allow one pending
+change at a time and time out unconfirmed requests without automatic retries.
 
 | Command | Value |
 | --- | --- |
@@ -99,44 +110,50 @@ retry a mutation. No transport completion is treated as application success.
 | 4 | Capture: 0 recording device, 1 system loopback |
 | 5, 6 | Input/output index, 0 default, 1–8 enumerated choices |
 | 7, 9, 12 | Noise suppression, gate, low cut: 0/1 |
-| 8 | Noise strength: 0–100 |
+| 8 | Noise attenuation limit, 0–99 dB or 100 for Maximum |
 | 10 | Gate threshold: 10–90 |
 | 11 | Gate hold: 100–1500 ms |
 | 13 | Enable selected local PC mic: 0 off, 1 on |
 | 16 | PC media: 0x10 play/pause, 0x11 next, 0x12 previous |
 
 Settings writes require the latest nonzero revision, including device-list
-generation; stale requests fail with a refresh instruction. Legacy media commands
-are internally converted to allowlisted command 16 with request/revision zero.
-New media requests use current revisions too. Only the first eight device choices
-are offered remotely (plus default); the desktop retains its complete list.
-Labels are bounded ASCII display names; endpoint IDs never leave the desktop.
-The snapshot also identifies the current endpoint when it falls outside the first
-eight choices and reports microphone-output availability. Noise strength is a
-dB-like suppression value, not a percentage.
+generation. Stale requests fail with a refresh instruction. The server maps
+legacy media commands to command 16 with request and revision zero. Current
+clients include the revision for media actions too.
 
-Server-to-client **0x0b** is bounded JSON:
-`{"version":1,"admin":false,"settings":{"revision":1,...}}`.
-It contains only audio preferences, capture/effect availability, bounded device
-display choices and current selections. No peer list, identity keys, pairing
-codes, logs or arbitrary desktop state is included.
+Remote selection offers the default and the first eight devices in each list.
+The desktop retains its complete list. Both roles receive bounded device
+labels, including the current selection outside the first eight choices
+and the selected PC mic name even when passthrough is off. There are no
+separate endpoint ID fields. On Linux a missing description can cause a
+PulseAudio device's internal name to appear as its label.
 
-Server-to-client **0x0c** acknowledges application, not transport:
-`{"request":1,"ok":false,"message":"Settings changed; refresh and retry"}`.
-The phone keeps confirmed values until both a successful application result and
-a matching current snapshot arrive (media actions use the actual media result).
-Failures, missing acknowledgements and permission changes are displayed locally;
-pending editing is disabled. Permission snapshots expire after three seconds
-without a fresh update, disabling PC writes until status recovers. These UI checks
-are supplementary; the server remains authoritative for every write.
-The native desktop event loop sends fresh snapshots approximately every 500 ms,
-including when the desktop window is minimized and webview polling is suspended.
+Server-to-client **0x0b** carries a JSON snapshot with `version`, `admin` and
+`settings`. Settings include the revision, audio preferences, device labels,
+current selections, capture and effect availability, microphone status and
+the `windowVideo` and `windowInput` flags. These flags report server capability
+and switch state. The client still needs Admin. The snapshot omits the peer
+list, keys, pairing codes, logs and window titles.
+
+Server-to-client **0x0c** reports the application result, for example
+`{"request":1,"ok":true,"message":"Applied"}`. Clients keep confirmed settings
+until a successful result and matching snapshot arrive. Media actions use
+the media result. Permission snapshots expire after three seconds without
+an update. Clients disable PC writes until status recovers. The native desktop
+loop refreshes snapshots about every 500 ms even while minimized.
+
+**0x0d** carries 16-byte video requests and server JSON replies, including
+source lists, stream status and input notices. **0x0e** carries H.264
+fragments. **0x0f** carries 52-byte mouse and controller updates tied to
+a stream. The server checks Admin for video requests, outgoing video and
+incoming input. Input also requires the enabled switches and a matching
+viewing session. Video requests and input have separate per-session limits
+of 20 and 600 packets per second respectively.
 
 ## Validation boundaries
 
 Automated native tests use loopback, isolated test pairings and fake application
-callbacks; Flutter/UI tests use fixtures. Linux also has synthetic audio and
+callbacks. Flutter/UI tests use fixtures. Linux also has synthetic audio and
 MPRIS integration tests. They do not establish audible quality,
 driver functionality, physical microphone routing, actual PC media behavior,
-Android background-service UX or performance with real phones. No test installs
-an APK or stops the user's running server.
+Android background-service UX or performance with real phones.

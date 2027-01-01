@@ -1,17 +1,22 @@
 # Release validation — 0.4.1 (2027-01-01)
 
-AudioBridge 0.4.1 is a patch release on 0.4.0 fixing unintended Android
-disconnects on Back navigation (moving the app to the background instead of
-destroying `MainActivity` while connected, connecting, or pairing), bringing
-the existing `MainActivity` task forward on notification taps, and adding
-explicit `[NET]` disconnect-reason logging on Windows, Linux, and macOS
-servers.
+The [0.4.1 release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1)
+keeps Android audio connected on Back, reuses the running task on a
+notification tap and adds [four server disconnect messages](RELEASE_NOTES.md#fixed-in-041).
+This page records checks performed for each release. For instructions to
+repeat them, see the [regression test guide](tests/README.md).
 
-- Before cutting 0.4.1, the Android fix (`9a606b9`) was installed on a physical
-  Pixel 11 Pro XL and confirmed by the user to stay connected when swiping Back
-  and only disconnect via **Disconnect** or notification **Stop**.
-- The versioned 0.4.1/build 21 release was rebuilt and checked from commit
-  `dce7ce38d09c49761743077ec89c7158985572be`.
+- **Device check.** The Android fix (`9a606b9`) was installed on a Pixel 11
+  Pro XL before the version bump. The user confirmed that swiping Back kept
+  the session connected. The Flutter regression test also checks that
+  **Disconnect** restores normal Back navigation.
+- **Build and tag.** The release binaries, including Android build 21, came
+  from `dce7ce38d09c49761743077ec89c7158985572be`. The tagged commit
+  `5cde24e` added validation records to the README and this file only.
+- **Published files.** All 14 GitHub asset digests matched the local files.
+  [SHA256SUMS.txt](https://github.com/Zigdon-Code-Factory/audiobridge/releases/download/v0.4.1/SHA256SUMS.txt)
+  covers the other 13 assets, including the documentation ZIP and both
+  byte-identical APKs.
 
 | Target | Result |
 | --- | --- |
@@ -20,15 +25,18 @@ servers.
 | Android client | 111 Flutter tests (including Android Back backgrounding regression test) and Android `:app:testReleaseUnitTest` passed. APK package ID (`com.audiobridge.audiobridge`), version 0.4.1/build 21, and exact signing certificate SHA-256 match to 0.4.0 verified. |
 | Linux server | Ubuntu 24.04, Debian 12 and Arch CPU and Ubuntu CUDA CI jobs passed (13 native CTest suites each, synthetic audio, GTK server/receiver, and package/SHA-256 checks). The Inworld model and notice are preserved. |
 | Linux client | Ubuntu 24.04, Debian 12 and Arch CI jobs passed, including Flutter tests, native video/transport tests and virtual audio; Debian PipeWire fixture passed. |
-| macOS server/client | arm64 server (with `video_protocol_test`, `input_protocol_test`, `h264_encoder_test`) and universal client built on hosted Intel macOS; architecture, bundle version/build and client code-signature checks passed. |
+| macOS server/client | Built the arm64 server and universal client on hosted Intel macOS. Ran `video_protocol_test`, `input_protocol_test` and `h264_encoder_test` in a separate native Intel build. Architecture, bundle version/build and client code-signature checks passed. |
 | iOS client | Simulator build and version/build assertions passed; no signed device IPA. |
 
 CI evidence: [Linux servers](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549592),
 [Linux clients](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549587),
 and [Apple builds](https://github.com/Zigdon-Code-Factory/audiobridge/actions/runs/53109549578).
-The final documentation-only commit does not change the tested binaries.
-No new physical Bluetooth, audible quality, GPU inference on physical NVIDIA
-hardware, physical Apple-device audio/video or notarization validation is claimed.
+All ten jobs passed. The Ubuntu 24.04 CPU server job required a rerun after
+a crash during teardown following the WebKit smoke test. The rerun passed.
+
+These checks did not cover physical Bluetooth hardware, subjective audio
+quality, GPU inference on NVIDIA hardware or physical Apple-device audio and
+video. The macOS downloads are non-notarized.
 
 ---
 
@@ -220,7 +228,10 @@ The historical review below predates these changes. Its mic-encryption, Android 
 - Jitter targets round up to whole packets and support 150 ms at all supported durations (20 ms packets round to 160 ms).
 - Flutter disposal now stops discovery before disposing its animation and clears the native event handler. The new smoke test exposed the previous cleanup failure.
 
-## Remaining findings (not changed)
+## Findings recorded on 2026-09-07
+
+These findings describe the original review. See the [later transport and
+lifecycle updates](#security-transport-update--2026-10-29) for their status.
 
 1. **P1 — Microphone bypasses encryption and is dropped by the Windows server in DTLS mode.** `flutter_app/android/app/src/main/cpp/native_audio.cpp:665` sends microphone packets directly through the recorder's UDP socket. `windows/src/network.cpp:510` only processes plaintext binary packets when DTLS is inactive. Route mic packets through the connection manager's encrypted send path; queue them off the audio callback to avoid network blocking.
 2. **P1 — Android decoder has concurrent owners.** `native_audio.cpp:291` decodes network packets while `native_audio.cpp:409` invokes concealment on the same decoder from the playback callback. Stop/restart also destroys that decoder. Give decoding and concealment one thread owner and synchronize lifecycle changes. A mutex in the real-time callback alone would introduce blocking and would not repair packet ordering.

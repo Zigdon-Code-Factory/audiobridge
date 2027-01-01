@@ -4,44 +4,56 @@ For the app-lifetime **AudioBridge Microphone** capture driver, service, build,
 signing status, and validation steps, see [MICROPHONE.md](MICROPHONE.md).
 The speaker/tap driver documented below is independent.
 
-This experimental Windows 10/11 **WaveRT virtual speaker driver** is intended
-to reduce loopback capture buffering by providing a direct tap. It is not
-installed by the 0.4.1 release. The normal server works without it through
-WASAPI loopback. It is separate from the optional capture-only AudioBridge
-Microphone driver; neither is a release-certified VB-CABLE replacement.
+This experimental Windows 10/11 x64 **WaveRT virtual speaker driver** provides
+a direct tap for PC playback capture. The [Windows server](../README.md) uses
+WASAPI loopback for ordinary playback. The 0.4.1 ZIP includes neither driver.
+For routing a microphone into a calling app, see the
+[one-cable setup](../VOICE_EFFECTS.md#one-cable-setup).
 
-## Intended capture quantum: 1.0–2.67 ms
+## Capture behavior
 
-The figures below describe the design's target engine/wakeup intervals, not
-verified end-to-end audio latency or a guarantee on physical hardware.
+1. Route the application's playback to **AudioBridge Virtual Speakers**.
+   In **Audio I/O**, set **Capture** to **System audio** and select that
+   endpoint under **Send PC audio**. The default device works only if it
+   resolves to AudioBridge Virtual Speakers.
+2. The server checks the endpoint name before opening `\\.\AudioBridgeTap`.
+   It maps the shared ring buffer and registers a notification event. The
+   driver copies rendered frames into the ring as 48 kHz stereo floats.
+   If tap initialization fails, the server tries WASAPI loopback.
+3. Check **Connection diagnostics** for **Kernel tap active** during streaming.
+   In `audiobridge.log`, look for `[CAPTURE] Attached to Direct Kernel WaveRT Tap`
+   and the reported frame count.
 
-1. **Native WaveRT Notification Support (`IMiniportWaveRTStreamNotification`):**
-   - Exposes **"AudioBridge Virtual Speakers"** (`48 kHz` stereo 32-bit IEEE float & 16-bit PCM).
-   - `audiobridge-server.exe` opens a silent companion `IAudioClient3::InitializeSharedAudioStream(..., 128, ...)` stream on the endpoint, switching Windows `audiodg.exe` from `480`-frame (`10.0 ms`) ticks down to **`128`-frame (`2.67 ms`)** ticks (or `48`-frame `1.0 ms` in Exclusive mode).
-2. **Direct Zero-Copy Kernel Tap (`\\.\AudioBridgeTap`):**
-   - Standard WASAPI `AUDCLNT_STREAMFLAGS_LOOPBACK` buffers `480` frames (`10.0 ms`) inside `audiodg.exe` even when the render engine runs at `128` frames.
-   - Instead, `audiobridge_vad.sys` copies each freshly rendered `48–128`-frame WaveRT DMA quantum directly into a page-aligned shared-memory ring buffer (`AudioBridgeTapSharedBuffer` in `common/audiobridge_tap.h`) mapped into `audiobridge-server.exe` via `IOCTL_AUDIOBRIDGE_MAP_BUFFER`, and wakes `audiobridge-server.exe` immediately (`< 0.1 ms`) via `KeSetEvent` (`IOCTL_AUDIOBRIDGE_REGISTER_EVENT`).
-3. **Automatic Detection & Seamless Fallback:**
-   - `AudioCapture::initialize()` automatically checks for `\\.\AudioBridgeTap` when capturing `AudioBridge Virtual Speakers` (or default output). When loaded, it uses the direct `2.67 ms` kernel tap; when not installed yet, it automatically falls back to event-driven WASAPI Loopback.
+The WaveRT stream starts with a 128-frame quantum (2.67 ms at 48 kHz).
+The buffer size and notification count determine the negotiated quantum,
+with a 48-frame (1 ms) minimum. A silent companion `IAudioClient3` render
+stream requests the minimum shared engine period when it is below the
+default. Actual periods can vary. End-to-end latency requires measurement.
 
-## Building & Signing on Windows 11
+## Building and signing on Windows 11
 
-1. Install the matching Windows Driver Kit (`WDK`) for Windows SDK `10.0.26100.0`:
-   ```powershell
-   winget install Microsoft.WindowsWDK.10.0.26100
-   ```
-2. Compile `audiobridge_vad.sys`:
-   ```powershell
-   .\build_driver.ps1 -TestSign
-   ```
-3. **Driver signing and validation:**
-   - Windows enforces kernel-mode driver signing. Use a properly signed package
-     for normal installation; follow Microsoft's [driver signing guidance](https://learn.microsoft.com/en-us/windows-hardware/drivers/develop/signing-a-driver-for-public-release).
-   - The `-TestSign` option is for controlled driver-development systems, not
-     production distribution. Use a dedicated test VM and follow Microsoft's
-     supported test-signing procedure rather than changing boot security on an
-     everyday PC. The separate installer is `install_driver.ps1`.
+From the repository root, use Visual Studio 2022 Build Tools or Community
+and matching Windows SDK and WDK headers and libraries (10.0.26100.0).
+The following build writes `audiobridge_vad.sys` and its INF under
+`windows/driver/build/`.
 
-No new live speaker-driver validation is reported in the 0.3.2 release. Test
-kernel stability, routing, actual capture periods, underruns and latency on
-the target system before relying on it. See the [Windows server guide](../README.md).
+```powershell
+.\windows\driver\build_driver.ps1
+```
+
+Follow Microsoft's [driver signing guidance](https://learn.microsoft.com/en-us/windows-hardware/drivers/develop/signing-a-driver-for-public-release)
+for distribution. Reserve `-TestSign` for a dedicated driver-development
+system. The script creates or reuses a user certificate and attempts to
+generate and sign the catalog and driver if the tools are present. It can
+print success even when a tool is missing or fails. Verify the signatures
+and catalog membership of the final package before installation.
+
+The separate elevated `windows/driver/install_driver.ps1` uses WDK DevGen
+when available to create the root device and PnPUtil to stage the package.
+Staging alone may leave the endpoint absent. Verify it in Windows Sound
+settings and check the capture log.
+
+The 0.3.2 release reported no new live speaker-driver validation. The
+[validation history](../../REVIEW.md) does not establish 0.4.1 driver
+performance. Test kernel stability, routing, actual capture periods,
+underruns and latency on the target system before relying on it.

@@ -1,29 +1,36 @@
 # AudioBridge 0.4.1
 
-A patch release fixing unintended Android disconnects on Back navigation and
-improving server disconnect diagnostics. Android build 21 retains the
-application ID and existing signing identity.
+[Download 0.4.1](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1)
+· [Upgrade instructions](UPDATING.md) · [Validation results](https://github.com/Zigdon-Code-Factory/audiobridge/blob/v0.4.1/REVIEW.md)
+
+Update the **Android client** for the Back gesture fix and the **server**
+for disconnect diagnostics. You can update them separately. This patch
+keeps the 0.4.0 protocol and audio formats, pairings and settings. Android
+build 21 retains the application ID and signing identity.
 
 ## Fixed in 0.4.1
 
-- **Android Back navigation no longer drops the session:** pressing Back or
-  using the system Back gesture while connected (or connecting/pairing) now
-  moves **AudioBridge Client** to the background instead of destroying
-  `MainActivity`, which previously tore down Bluetooth SCO routing and left the
-  background session orphaned. Disconnecting now happens only when you tap
-  **Disconnect** in the app or **Stop** in the streaming notification.
-- **Notification tap reuses the active screen:** tapping the Android foreground
-  streaming notification now brings the existing `MainActivity` task forward
-  with `SINGLE_TOP | CLEAR_TOP` instead of spawning a fresh disconnected UI
-  instance over an active session.
-- **Server disconnect reason logging:** Windows, Linux, and macOS servers now
-  log explicit `[NET]` reasons when a client disconnects (clean disconnect,
-  client re-handshake/reconnect, handshake failure, inactivity timeout, or
-  revoked/removed peer).
+- **Android Back** now sends the main screen to the background during a
+  connection, including while connecting or pairing. This keeps the active
+  audio session and Bluetooth route together with the app. Back still closes
+  a dialog or steps out of the viewer first.
+- **Tapping the streaming notification** brings the running task forward.
+  Previously, reopening the app after Back could show the disconnected screen
+  while audio was still running. To end a session yourself, use **Disconnect**
+  in the app or **Stop** in the notification.
+- **Server logs** now identify four causes of a session ending. Look for
+  `[NET]` in `audiobridge.log` beside the Windows server executable or in the
+  Linux or macOS server's terminal output.
 
-Existing pairings and settings are retained; no protocol or audio format change
-is required. All standard asset names and the legacy Android APK alias are
-retained. iOS remains source-build only. See [validation history](REVIEW.md).
+| Message | What it means |
+| --- | --- |
+| `sent CTRL_DISCONNECT` | The client asked to end the session. This alone cannot identify which action triggered it. |
+| `timed out (no packet for 5s)` | The server stopped hearing from the client for more than five seconds. |
+| `dropped after 5 DTLS send errors` | The server reached its send failure limit. Video packet send failures do not count toward it. |
+| `revoked` | The server ended the session on a revocation request. Check the paired device list to confirm removal was saved. |
+
+The release includes the legacy Android filename `AudioBridge-Android.apk`
+for older updaters. iOS still requires a local Xcode build.
 
 ## AudioBridge 0.4.0
 
@@ -34,22 +41,22 @@ Android build 20 retains the application ID and existing signing identity.
 
 ### New in 0.4.0
 
-- **Window and display video streaming:** stream any PC window or display over
-  the existing encrypted DTLS session while audio continues uninterrupted.
-  - **Windows server:** Windows Graphics Capture + D3D11 scaling + hardware/Media
-    Foundation H.264 encoding (up to two simultaneous Admin viewers).
+- **Window and display video streaming** lets up to two Admin clients watch
+  available windows or displays on each server while audio continues over
+  the same encrypted DTLS session.
+  - **Windows server:** Windows Graphics Capture, D3D11 scaling and Media
+    Foundation H.264 encoding.
   - **Linux server:** X11/XComposite/XRandR capture + OpenH264 encoding with EWMH
     **Keep in view** support.
-  - **macOS server:** ScreenCaptureKit + VideoToolbox hardware H.264 encoding,
-    plus Admin/Read-only device permissions.
+  - **macOS server:** ScreenCaptureKit and VideoToolbox H.264 encoding on
+    macOS 12.3 or newer, plus Admin and Read only device permissions.
   - **Clients (Android, iOS, macOS, Linux):** native H.264 decoding, XOR parity
     packet recovery, adaptive bitrate, per-server quality and frame-rate presets
-    (30/60/90/120 fps up to the display's refresh rate), **Keep in view**, live
+    (30/60 fps and 90/120 fps on compatible displays), **Keep in view**, live
     latency readout, pinch-to-zoom, and quick window switching.
-- **Easy-off Video sharing toggle:** a top-level **Video sharing** switch in the
-  main server window (Windows, Linux, macOS) immediately stops active video
-  streams, pauses remote input, blocks window listing and capture, and persists
-  across restarts.
+- **Video sharing** defaults to on where supported. Turning it off in the
+  main server window stops active video, pauses remote input and blocks
+  window listing and capture. The server warns if it cannot save the setting.
 - **Remote mouse and game controller input:** gated separately by **Devices →
   Allow remote control** (off by default) and active video sharing.
   - Touchpad/mouse control inside the watched window on mobile and desktop
@@ -58,9 +65,9 @@ Android build 20 retains the application ID and existing signing identity.
     connected to Android, iOS, macOS, or Linux clients (Windows ViGEmBus driver,
     Linux `/dev/uinput`).
 
-Upgrade both the server and client to use window video streaming and remote
-input. Existing pairings and settings are retained; new and existing pairings
-remain **Read only** until granted **Admin** on the server. All standard asset
+Upgrade both the server and client to 0.4.0 or later for window video streaming
+and remote input. Existing pairings and settings are retained. New pairings
+start as **Read only** until granted **Admin** on the server. All standard asset
 names and the legacy Android APK alias are retained. iOS remains source-build
 only. See [validation history](REVIEW.md).
 
@@ -330,11 +337,11 @@ Open **Audio Processing → Model & rendering device** on Windows to select a cl
 - **App updates** on both platforms: verified downloads, retained settings and
   pairings, Windows restart/install and Android's normal system confirmation.
 
-For current installation and compatibility requirements, use the 0.3.2
-instructions above and [UPDATING.md](UPDATING.md). The 0.2.x archive and
-executable names are historical; the 0.3.1 Windows rename requires a manual
-upgrade. A calling-app microphone still needs an appropriate virtual audio
-route; the Windows release does not install drivers or alter system defaults.
+See the [upgrade guide](UPDATING.md) for current installation and compatibility
+requirements. The 0.2.x archive and executable names are historical. The
+0.3.1 Windows rename requires a manual upgrade. A calling-app microphone
+still needs a virtual audio route. The Windows release leaves drivers and
+system defaults unchanged.
 
 ## General validation limits
 

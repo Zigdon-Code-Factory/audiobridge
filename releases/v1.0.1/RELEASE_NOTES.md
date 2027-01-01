@@ -1,6 +1,9 @@
-# AudioBridge v1.0.1
+# AudioBridge v1.0.1 (archived test build)
 
-Build number: 2
+This directory preserves an early sideload build with Android build number 2.
+The `1.0.1` label predates the public `0.x` release series. For current
+downloads and upgrade instructions, see the [project guide](../../README.md)
+and [version history](../../UPDATING.md#versioning-and-signing).
 
 ## Artifacts
 
@@ -10,6 +13,5 @@ Build number: 2
 
 ## Notes
 
-- Android release is currently signed with the debug signing config from `flutter_app/android/app/build.gradle.kts`.
-- This build is suitable for sideload/testing distribution.
-- Google Play submission still needs a proper release keystore or Play App Signing upload key configuration.
+- This test build used the Android debug signing configuration from `flutter_app/android/app/build.gradle.kts`.
+- Google Play submission requires a release signing or Play App Signing upload key configuration.

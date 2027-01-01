@@ -1,32 +1,47 @@
 # AudioBridge Linux streaming server
 
-The top-level `linux/` application is the PC **sender/server**, not the
-[Flutter receiver](../flutter_app/linux/README.md). In 0.4.1 it uses the shared
-Windows desktop controls and voice-processing pipeline with native Linux audio
-and desktop services. A Linux PC can stream to Android, iOS, macOS or Linux receivers
-that support the AudioBridge v2 protocol.
-
-For a prebuilt release installation, first pairing, virtual microphone and
-stream tuning, use the [Linux server getting-started guide](../SERVER_GETTING_STARTED.md#linux).
+AudioBridge Server 0.4.1 sends Linux desktop audio and optional video to
+Android, iOS, macOS and Linux clients. For setup on the listening device,
+see the [client guide](../GETTING_STARTED.md) or the
+[Linux receiver](../flutter_app/linux/README.md). The
+[online server guide](https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/SERVER_GETTING_STARTED.md#linux)
+covers installation and first pairing.
 
 ## Run a release bundle
 
-Use the x64 archive built for your distribution: Ubuntu 24.04, Debian 12, or
-Arch Linux, from the [latest release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/latest).
-Verify it against `SHA256SUMS.txt`. Extract the entire archive into a directory you own, keeping the
-executable, `voice-models/`, `lib/`, licenses and portable marker together:
+Download the x64 archive for your distribution and `SHA256SUMS.txt` from the
+[0.4.1 release](https://github.com/Zigdon-Code-Factory/audiobridge/releases/tag/v0.4.1).
+Library versions vary by distribution. Arch users may need to rebuild after
+a system upgrade.
+
+| Desktop | Server archive |
+| --- | --- |
+| Ubuntu 24.04 | `audiobridge-server-ubuntu-24.04-x64.tar.gz` |
+| Debian 12 | `audiobridge-server-debian-12-x64.tar.gz` |
+| Arch Linux | `audiobridge-server-arch-x64.tar.gz` |
+| Ubuntu 24.04 with [NVIDIA voice processing](#gpu-acceleration) | `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` |
+
+In a fresh directory you own, verify the archive before extracting it.
+Substitute your filename in this Ubuntu example and continue only if the
+checksum command reports `OK`.
 
 ```bash
-tar -xzf audiobridge-server-ubuntu-24.04-x64.tar.gz
+archive=audiobridge-server-ubuntu-24.04-x64.tar.gz
+grep -F "  $archive" SHA256SUMS.txt | sha256sum -c -
+```
+
+Keep the entire `bundle/` together, including `lib/`, `voice-models/`, licenses
+and any hidden files. Launch from a terminal as your regular desktop user.
+
+```bash
+tar -xzf "$archive"
 ./bundle/audiobridge-server
 ```
 
-Run as your normal desktop user, not root. A working GTK 3 desktop and
-WebKitGTK 4.1, a session D-Bus, and either PulseAudio or PipeWire with
-`pipewire-pulse` are required. Verify the existing sound service with
-`pactl info`. Do not install competing sound services.
-
-Install any missing runtime libraries:
+Use a graphical session with GTK 3, WebKitGTK 4.1, a session D-Bus and
+either PulseAudio or PipeWire with `pipewire-pulse`. Check the existing
+service with `pactl info`. Debian and Ubuntu provide `pactl` in
+`pulseaudio-utils`, Arch in `libpulse`. Install any missing runtime libraries.
 
 | Distribution | Packages |
 | --- | --- |
@@ -34,91 +49,126 @@ Install any missing runtime libraries:
 | Debian 12 | `libgtk-3-0 libwebkit2gtk-4.1-0 libpulse0 libcurl4 libarchive13 libjson-glib-1.0-0 libx11-6 libxcomposite1 libxrandr2 libxfixes3 libxext6 libxtst6 ca-certificates` |
 | Arch | `gtk3 webkit2gtk-4.1 libpulse curl libarchive json-glib libx11 libxcomposite libxrandr libxfixes libxext libxtst ca-certificates` |
 
-Arch is a rolling release; rebuild if its system libraries change. Linux
-archives are distro-specific because glibc and other library ABIs differ.
-
-## Stream and receive microphone audio
+## Pair and stream audio
 
 1. Open the server. Under **Audio I/O**, choose system audio (a playback
    monitor) or a recording device and select the source. The system default
    follows desktop sound-routing changes.
-2. Allow inbound UDP **4011** (discovery) and **4012** (streaming) on your trusted
-   local network if the firewall blocks them. On the receiver scan for servers,
-   or use its direct-IP discovery field. Compare all six pairing digits before
-   approving a new receiver.
-3. Choose PCM or low-delay Opus, a 2.5/5/10/20 ms frame interval, and the
-   receiver's jitter target. Up to eight independent encrypted receivers are
-   supported; they are not sample-synchronized speakers.
-4. For calls, select **AudioBridge Microphone** as the server's microphone
-   destination and select the same source in the calling application. The
-   server creates a virtual microphone using the existing audio service; no
-   Windows-style driver installation is needed. Other playback destinations
-   are also available. Keep the microphone bus out of the captured output to
-   avoid feedback. If the virtual endpoint is unavailable, check the sound
-   service and its permissions.
-5. Enable the receiver microphone, or select a local PC microphone in
-   **Audio I/O**. The PC selection is remembered across disconnects and the
-   app retries a disconnected local microphone. Its audio replaces phone-mic
-   audio while capture is active.
-6. Configure cleanup, low cut, voice gate, makeup gain, model and processor
-   in **Audio Processing**. The mic-check recorder compares original and
-   processed audio. Live measurements distinguish missing routes, DSP errors,
-   timing and overload.
-7. In **Devices**, manage paired receivers and grant **Admin** only to devices
-   you trust to change PC settings, control PC media, and watch PC windows or
-   displays. Read-only receivers can stream audio without gaining control.
-   Media metadata and transport controls use the Linux MPRIS session interface;
-   an MPRIS-capable media player is required.
-8. **Window/display video streaming and remote control**: Admin receivers can
-   stream individual X11 windows or full displays (encoded with the bundled
-   OpenH264 H.264 encoder, no external codec dependencies), keep a watched
-   window on top or moved to another monitor, and—when **Allow remote control**
-   is switched on in **Devices**—use the mouse (via XTest) and connect a
-   virtual Xbox 360 game controller (via Linux `/dev/uinput`).
-   - Log in to an X11 session. In a Wayland session only windows of programs
-     running through XWayland can be watched; displays are not offered and the
-     mouse cannot be controlled.
-   - Virtual controllers require write access to `/dev/uinput`. Load the module
-     (`sudo modprobe uinput`) and give whoever is logged in at the desktop
-     access to it:
+2. For listening only, leave microphone permission off on Android, iOS
+   and macOS clients. They can start sending mic audio when you connect.
+   For calls, [choose a microphone destination](#microphone-return) first.
+3. On the same trusted LAN, allow inbound UDP **4011** for discovery and
+   **4012** for the encrypted session. Scan from the client, select the PC
+   and approve the request on the PC only if all six digits match. Check
+   the client's mic indicator.
+4. Under **Stream tuning**, start with the defaults of 48 kHz stereo raw
+   PCM, 2.5 ms packets and a 10 ms playback buffer. Try low-delay Opus to
+   reduce bandwidth. Packet durations are 2.5, 5, 10 and 20 ms. Increase
+   the buffer if audio breaks up. Up to eight receivers can listen at once,
+   each with independent playback timing.
 
-     ```bash
-     echo 'KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"' \
-       | sudo tee /etc/udev/rules.d/60-uinput.rules
-     sudo udevadm control --reload && sudo udevadm trigger /dev/uinput
-     ```
+### Microphone return
 
-     Avoid adding yourself to the `input` group for this: that lets every
-     program you run read the keyboard. If `/dev/uinput` is unavailable,
-     AudioBridge tells the client.
+1. Under **Audio I/O**, select **AudioBridge Microphone** as the microphone
+   destination and choose it as the input in the calling app. Check the
+   app's input meter. A playback destination sends the mic to speakers or
+   headphones. Keep it out of the captured output to prevent feedback.
+2. Choose which microphone to send to the destination.
+   - **Client mic.** Leave **Use a PC microphone** off and enable the first
+     connected client's mic. When it disconnects the longest-connected
+     remaining client takes over. **Read only** clients are eligible.
+   - **PC mic.** Select a local source and enable **Use a PC microphone**.
+     This replaces client mic audio. The server remembers the choice,
+     retries a lost device and accepts client mic audio during the outage.
+3. In **Audio Processing**, choose the model and processor, adjust noise
+   removal, low cut, gate and makeup gain, then record a sample to compare
+   original and processed audio.
 
-Bluetooth device profiles are managed by the desktop audio service rather than
-AudioBridge itself. The network uses DSCP EF as the Linux QoS counterpart to
-Windows voice-priority requests; Wi-Fi/AP/router policy determines whether it
-is honored.
+If the virtual mic is missing, check `pactl list short sources` while the
+server runs. The sound service must allow `module-null-sink` and
+`module-remap-source`. Manage Bluetooth profiles in desktop sound settings.
+
+## Video sharing and remote input
+
+New clients start as **Read only**. In **Devices**, grant **Admin** only to
+trusted clients. They can change PC audio settings, control playback in
+MPRIS-compatible players and watch video when sharing is enabled.
+
+- **Video sharing** starts on. Up to two Admin clients can
+  [watch a window or display](../GETTING_STARTED.md#watch-a-window-or-display)
+  over the existing session. Turning it off stops video, blocks
+  source listing and disables remote input while audio continues. The
+  server saves this choice across restarts.
+- Use an X11 session for full display capture and XTest mouse control.
+  **Keep in view** relies on the window manager for raising and positioning
+  windows. Restore minimized windows if video pauses. On Wayland, only
+  XWayland windows are available. Native Wayland windows, whole displays
+  and mouse control are unavailable.
+- **Allow remote control** under **Devices** starts off. Enabling it lets
+  every Admin viewer move, click and scroll with the PC's pointer in the
+  watched target or connect a virtual Xbox 360 controller. Controller events
+  go to the Linux input system. Check this switch before turning video
+  sharing back on. The server remembers both settings separately.
+
+### Optional controller access
+
+Check `test -w /dev/uinput && echo ready` as your desktop user. If the
+device is missing, load it with `sudo modprobe uinput`. On a system using
+systemd-logind, an administrator can grant the active local user access by
+adding this line to `/etc/udev/rules.d/60-uinput.rules`.
+
+```text
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"
+```
+
+Run `sudo udevadm control --reload && sudo udevadm trigger /dev/uinput`,
+then check write access again. This permission lets any process running as
+that user create input devices. Avoid broad `input` group access, which can
+also expose keyboard events. The client receives a notice if access fails.
+
+## Connection troubleshooting
+
+- **No server found.** Check guest Wi-Fi isolation, VPN routing and both
+  UDP ports. On iOS, macOS or Linux clients, enter the PC's LAN IPv4 address
+  from `ip -4 addr` in the direct-IP field. Direct discovery still uses
+  UDP 4011. Keep these ports local to the trusted network.
+- **Unexpected disconnect.** Check the terminal for `[NET]` messages.
+  `CTRL_DISCONNECT` means the client ended the session. A five-second
+  timeout means the server stopped receiving packets. For timeouts or
+  `dropped after 5 DTLS send errors`, check client sleep, Wi-Fi and firewall rules.
+  Network equipment decides whether to honor Linux DSCP EF prioritization.
+- **Pairing fails.** Check `[DTLS]` handshake messages and the device list.
+  Revoked devices and those unused for over 30 days need fresh pairing.
+  Compare the new code before approving. See [client troubleshooting](../GETTING_STARTED.md#troubleshooting).
 
 ## Build from source
 
-Run from the repository root. CMake 3.20+, a C++17 compiler, Python 3
-(model preparation only), Git and an internet connection are required.
+Run from the repository root with a C++17 compiler, Git, Python 3 and
+internet access. The project declares CMake 3.20 as its minimum. Use 3.24+
+for the bundled runtime's `DOWNLOAD_EXTRACT_TIMESTAMP` option. Python prepares
+models and runs the parity audit. The installed server runs without it.
 
-Debian / Ubuntu:
+### Debian and Ubuntu
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build pkg-config git python3 \
+sudo apt install ca-certificates build-essential cmake nasm ninja-build pkg-config git python3 \
   libpulse-dev libgtk-3-dev libwebkit2gtk-4.1-dev libcurl4-openssl-dev \
   libarchive-dev libjson-glib-dev libx11-dev libxcomposite-dev \
   libxrandr-dev libxfixes-dev libxext-dev libxtst-dev
 ```
 
-Arch:
+### Arch Linux
 
 ```bash
-sudo pacman -Syu --needed base-devel cmake ninja pkgconf git python \
+sudo pacman -Syu --needed ca-certificates base-devel cmake nasm ninja pkgconf git python \
   libpulse gtk3 webkit2gtk-4.1 curl libarchive json-glib \
   libx11 libxcomposite libxrandr libxfixes libxext libxtst
 ```
+
+### Configure and run
+
+For the full test suite, install the [test dependencies](#verification) before configuring.
 
 ```bash
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -131,21 +181,19 @@ The build fetches Opus 1.5.2, mbedTLS 3.6.2, webview 0.12.0, Cisco OpenH264
 1.24.4 CPU library. It uses the same pinned voice
 models and notices as Windows, including the two OpenAL Tiny checkpoints,
 FastEnhancer OpenAL, v5 and GarbleRestoreNet. The default bundled runtime is
-x64; other architectures require a compatible external ONNX Runtime.
+x64. Other architectures require a compatible external ONNX Runtime.
 
-Install `nasm` before configuring on x64: OpenH264 then uses its assembly code
-and encodes window video several times faster. Without it the build still works.
-OpenH264 is BSD-licensed, but H.264 itself is covered by patents. Cisco pays the
-patent fees only for the binaries that Cisco distributes, not for copies built
-from source, such as this one.
+On x64, `nasm` enables OpenH264 assembly optimizations. Without it CMake
+builds the slower portable encoder. OpenH264 uses a BSD license. Cisco's
+H.264 patent fee arrangement covers Cisco-distributed binaries only.
+AudioBridge builds the encoder from source.
 
 ### GPU acceleration
 
-The default CPU bundle works without proprietary GPU dependencies. The 0.3.2
-release also publishes `audiobridge-server-ubuntu-24.04-cuda-x64.tar.gz` as a
-separate manually updated NVIDIA bundle. To build
-the NVIDIA version with the pinned CUDA-enabled ONNX Runtime, use a **separate**
-build directory:
+The optional Ubuntu CUDA bundle accelerates voice processing. Video still
+uses the bundled OpenH264 software encoder. For NVIDIA, install a compatible
+driver and the [CUDA and cuDNN libraries](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements)
+for ONNX Runtime 1.24.4. To build it locally, use a separate build directory.
 
 ```bash
 cmake -S linux -B linux/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -153,23 +201,21 @@ cmake -S linux -B linux/build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build linux/build-cuda --parallel
 ```
 
-Install the CUDA/cuDNN dependencies matching ONNX Runtime 1.24.4 and the
-appropriate driver for your GPU. For AMD, supply a compatible
+For AMD, supply a compatible
 ROCm- or MIGraphX-enabled ONNX Runtime build via
 `-DAUDIOBRIDGE_ORT_ROOT=/path/to/onnxruntime` (headers in `include/`,
-shared libraries in `lib/`). Linux uses these execution providers instead of
-DirectML. Device enumeration requires both a provider and a usable driver
-device. Unavailable GPU choices report an error instead of silently claiming
-acceleration; CPU processing can be restored. GPU utilization is only shown
-when process-owned DRM engine telemetry is available.
+shared libraries in `lib/`). Device enumeration requires both a provider
+and a usable GPU. Select CPU again if GPU initialization fails. GPU
+utilization requires process-specific DRM engine telemetry.
 
-For the optional GPU-only Inworld Realtime model, prepare the same exported
-model and license used by Windows:
+Release bundles include the GPU-only Inworld Realtime model and its license.
+For a local CUDA build, optionally export them after the CUDA configuration
+above. Install `python3-venv` on Debian or Ubuntu for this step.
 
 ```bash
-python3 -m venv /tmp/ab-model-export
-source /tmp/ab-model-export/bin/activate
-pip install torch safetensors onnx
+python3 -m venv linux/build-cuda/model-env
+source linux/build-cuda/model-env/bin/activate
+python -m pip install torch safetensors onnx
 python windows/export_inworld_model.py "$PWD/linux/build/inworld/inworld_realtime_fp16.onnx"
 cmake -S linux -B linux/build-cuda \
   -DAUDIOBRIDGE_INWORLD_MODEL="$PWD/linux/build/inworld/inworld_realtime_fp16.onnx" \
@@ -177,15 +223,23 @@ cmake -S linux -B linux/build-cuda \
 cmake --build linux/build-cuda --parallel
 ```
 
-GPU acceleration and real-time performance require validation on the actual
-Linux GPU; Windows hardware rankings are not Linux benchmark results.
+Measure real-time performance on the target Linux GPU. The in-app model
+timings come from Windows benchmarks.
 
 ## Settings, releases and updates
 
-The server keeps its settings and paired-device credentials in
+The server keeps `audiobridge_settings.txt` and `approved_peers.txt` in
 `${XDG_DATA_HOME:-$HOME/.local/share}/audiobridge-server/` with private
 permissions. Keep this directory when upgrading. The receiver has separate
 storage. Legacy server pairings are migrated where available.
+
+Use **App updates** in a user-owned portable CPU bundle with the
+`.audiobridge-portable` marker and a writable parent directory. The updater
+verifies the matching distro archive against GitHub's SHA-256 digest, stages
+the replacement and keeps the previous bundle. For CUDA, external runtimes
+and package-managed installations, close the app and [update manually](../UPDATING.md).
+
+To package a local CPU build, adjust the archive name for the build distribution.
 
 ```bash
 cmake --install linux/build --prefix "$PWD/linux/build/package/bundle" \
@@ -193,19 +247,20 @@ cmake --install linux/build --prefix "$PWD/linux/build/package/bundle" \
 tar -C linux/build/package -czf audiobridge-server-ubuntu-24.04-x64.tar.gz bundle
 ```
 
-Change the archive name to match the distro on which it was built. Official
-self-updates require a matching distro release asset with GitHub's SHA-256
-digest. Only user-owned, marked CPU portable bundles are automatically
-replaced. Package-managed installs and GPU/custom builds require manual
-updates. The updater stages and verifies the complete archive, rejects unsafe
-entries, preserves XDG data, and retains the previous bundle when replacing
-it. Close the app before manual replacement.
-
 ## Verification
 
-Install Node.js and `dbus-run-session` to enable all eight CTest suites.
-The live audio and GUI tests additionally need PulseAudio tools and Xvfb.
-Run the tests as an ordinary non-root user:
+Install Node.js and `dbus-run-session` before configuring to register all
+13 CTest suites. Install `xvfb-run` and `xauth` so capture and input tests
+use an isolated X display. Reconfigure and rebuild if you add these later.
+
+| Distribution | CTest packages | Extra packages for the private audio daemon and GUI checks |
+| --- | --- | --- |
+| Debian and Ubuntu | `nodejs dbus-daemon xvfb xauth` | `pulseaudio pulseaudio-utils` |
+| Arch | `nodejs dbus xorg-server-xvfb xorg-xauth` | `pulseaudio mesa` |
+
+Run as a regular user. If the extra packages conflict with your desktop
+sound service, use a disposable container as in the
+[Linux server workflow](../.github/workflows/linux-server.yml).
 
 ```bash
 ctest --test-dir linux/build --output-on-failure
@@ -221,7 +276,7 @@ bash flutter_app/linux/native/tests/run_virtual_audio_test.sh -- \
 The audio fixture uses a private sound daemon, virtual input/output devices
 and temporary settings. No physical microphone is recorded. For PipeWire
 testing, run the following only in a disposable container **without**
-`/dev/snd`, with PipeWire, pipewire-pulse and WirePlumber installed:
+`/dev/snd`, with PipeWire, pipewire-pulse and WirePlumber installed.
 
 ```bash
 bash flutter_app/linux/native/tests/run_pipewire_audio_test.sh \

@@ -3,9 +3,9 @@
 The Windows and Linux servers can filter the returned client microphone after
 Opus decoding, or process a local PC microphone instead, before delivering it
 to the configured microphone destination. PC playback is a separate encrypted
-network stream. The instructions below cover Windows; on Linux use the built-in
-virtual source and [Linux server routing guide](../linux/README.md). The macOS
-server does not currently include this pipeline.
+network stream. These instructions cover Windows. On Linux use the built-in
+virtual source and [Linux server routing guide](https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/linux/README.md).
+The macOS server lacks this processing pipeline.
 
 The native C++ pipeline adapts the audio processing in
 [Open Broadcast](https://github.com/Zigdon-Code-Factory/open-broadcast), reviewed at
@@ -15,46 +15,57 @@ at runtime. Open Broadcast's video effects are not part of this integration.
 
 ## One-cable setup
 
-1. In **Audio I/O**, keep **Mode** on **Loopback**. For **PC to phone**, select the playback device
-   used by Windows, your game, and your calling app (for example Voicemeeter Input).
-2. Connect the phone and enable its microphone. Only the microphone-owning phone
-   returns audio when several receivers are connected.
-3. Set **Phone mic to PC** to **CABLE Input (VB-Audio Virtual Cable)**.
-4. In Discord, Zoom, or your game, choose **CABLE Output** as the microphone.
+1. In **Audio I/O**, set **Capture** to **System audio**. Under **Send PC audio**,
+   choose the playback device used by Windows, your game and your calling app
+   (for example Voicemeeter Input).
+2. Set **Microphone destination** to **CABLE Input (VB-Audio Virtual Cable)**.
+   If it is missing, use **Setup guide** to find the official VB-CABLE download
+   and relaunch AudioBridge after installation.
+3. In Discord, Zoom or your game, choose **CABLE Output** as the microphone.
    Choose the playback device from step 1 for that app's speakers.
-5. Listen on the phone or headphones connected to the phone. Open Broadcast is
-   not needed in this route; close/stop its processing if it also writes to CABLE Input.
+4. Leave **Use a PC microphone** off. Enable the first connected client's
+   microphone and check the meter in AudioBridge, then the calling app.
+   When that client disconnects, the next oldest connection takes over.
+5. Listen through headphones connected to the client. Stop other processors
+   such as Open Broadcast if they also write to CABLE Input.
 
 One installed VB-CABLE is sufficient. Do not send other applications' playback to
 CABLE Input, capture CABLE Input as PC-to-phone audio, or route the mic back into
 its own Voicemeeter bus. Independent game/music/call mixes may use Voicemeeter's
-existing virtual buses; they do not require a separate cable for each direction.
+existing virtual buses with the same cable.
 
-## Using a PC microphone instead of the phone
+## PC microphone passthrough
 
-Under **Audio I/O**, choose PC microphone passthrough and select the microphone.
-Its audio goes through the same Voice cleanup settings to the microphone
-destination above it (for example CABLE Input), so calling apps keep using
-CABLE Output. Phone microphone audio is ignored while the PC microphone runs.
-AudioBridge endpoints, the recording side of the destination's virtual cable and
-Stereo Mix-style inputs are not offered, because selecting them would feed
-AudioBridge's output back into itself. If the microphone disconnects, the phone
-microphone is used until it returns. **Level after cleanup** adds up to 12 dB
-after noise removal, with a peak limiter.
+Under **Audio I/O**, select a **PC microphone** and turn on **Use a PC
+microphone**. Its audio goes through the same cleanup settings to the
+**Microphone destination** above it, so calling apps can keep using CABLE
+Output. AudioBridge ignores client microphone audio while the PC microphone
+runs. It filters out likely feedback sources by name, including AudioBridge
+endpoints, Stereo Mix and the matching virtual cable adapter. If the PC
+microphone disconnects, the eligible client's mic can supply audio while
+the server retries. An [Admin client](DEVICE_PERMISSIONS.md) can turn on
+passthrough even if you have never selected a microphone. The server can
+then use the first eligible recording device. Passthrough can stay on
+after the client disconnects and resume on restart. Turn off **Use a PC
+microphone** when finished.
 
 If Windows keeps lowering the microphone's input level (Sound settings →
 Recording → Levels), turn off automatic gain in other software that holds the
 microphone, such as vendor noise suppression or a calling app's "automatically
 adjust microphone volume" option. AudioBridge never changes the Windows level.
 
-AudioBridge Microphone is an alternative only with a working installed driver and
-service. These changes do not install drivers or change Windows default devices.
-For a headset, use headphones to avoid acoustic echo. Noise removal is not echo
-cancellation and does not eliminate feedback from a phone speaker into its mic.
+**AudioBridge Microphone** requires the separate driver and service. The
+standard release leaves Windows default devices unchanged. Use headphones
+to avoid feeding speaker audio into the mic. Noise removal cannot cancel
+acoustic echo.
 
 ## Controls
 
-- **Noise removal** offers nine native 48 kHz streaming models:
+Open **Audio Processing** to adjust the active microphone. These effects
+apply to the microphone destination. The **Send PC audio** stream uses its
+own capture source.
+
+- **Noise removal** offers nine 48 kHz streaming models, including one optional export.
   - **DeepFilterNet3** (default, CPU, 12.3 MB): 32 ms model delay, balanced quality and light CPU load (0% GPU).
   - **FastEnhancer-L** (CPU, 4.4 MB): stock 48 kHz streaming enhancement with 17 ms model delay (0% GPU).
   - **FastEnhancer-L v5 (Fine-tune)** uses the stock architecture fine-tuned for noisy calls. It has a 17 ms model delay. Choose CPU (4.8 MB) or a DirectML GPU (12.4 MB).
@@ -78,36 +89,58 @@ cancellation and does not eliminate feedback from a phone speaker into its mic.
   These times cover inference on consecutive hops. In a separate one-minute paced run on the integrated Radeon, refined Tiny met 5,986 of 6,000 deadlines. Inference p95 was 4.09 ms, with one call above 10 ms. Deadline counts include Windows wake-up time. The earlier preview met 11,984 of 12,000 deadlines across two runs. Model delay is the network's fixed audio delay.
 
   On 80 held-out OpenAL scenes, mean speech SI-SDR was 15.18 dB for FastEnhancer-L OpenAL, 10.01 dB for refined Tiny and 9.53 dB for the preview. On the 16 rolling-chair scenes, refined Tiny gained 1.49 dB over the preview. Its output averaged 14.60 dB quieter during the pauses of 73 scenes with measurable microphone noise. On a separate 18-clip call check, the preview averaged 11.92 dB and the refined model averaged 11.15 dB.
-  These are historical Windows benchmark results, not new measurements of 0.3.2 or Linux provider performance. Linux uses the same model families with CPU or available CUDA/ROCm/MIGraphX execution providers instead of DirectML. See [Linux GPU setup](../linux/README.md#gpu-acceleration).
-  Expand **Model & rendering device** to switch models, inspect the comparison table, or pick a specific DirectML GPU (`Auto` prefers the highest-VRAM discrete GPU; integrated GPUs under 4 GB VRAM are flagged as slow, and live inference overload raises an inline warning). The status line also reports live **Mic → post-processed** latency (`Local mic` or `Phone mic` + model lookahead + DSP wall time).
-  Strength limits attenuation to 6/10/15/20/30 dB or Max. Lower values retain more room
-  sound. Dry audio is delayed to align with the active model before mixing.
-- **Voice gate** uses Silero VAD. Expand **Fine-tune audio & gate** for **Level after cleanup**, detection threshold,
-  0.1–1.5 second hold, and an optional 80 Hz Butterworth high-pass filter.
+  These historical Windows measurements predate 0.4.1. Linux uses CPU or available CUDA/ROCm/MIGraphX execution providers. See [Linux GPU setup](https://github.com/Zigdon-Code-Factory/audiobridge/blob/master/linux/README.md#gpu-acceleration).
+
+  Expand **Model & rendering device** to switch models, inspect the comparison
+  table or pick a specific DirectML GPU. **Auto GPU** selects the adapter with
+  the most dedicated video memory. If the UI reports dropped audio, try a
+  lighter model or another device. **Mic → post-processed** estimates source
+  time plus model delay and processing time. The source estimate uses 10 ms
+  for a PC mic or 12.5 ms plus half the available network round-trip time
+  for a client mic. It excludes playback and calling-app latency.
+
+  **Strength** limits attenuation to 6/10/15/20/30 dB or **Maximum**.
+  Lower values retain more room sound. Dry audio is delayed to align with
+  the active model before mixing.
+- **Voice gate** uses Silero VAD. Expand **Fine-tune audio & gate** for
+  **Speech threshold**, **Gate hold** (0.1–1.5 seconds) and **Reduce low rumble**
+  (80 Hz high-pass). **Level after cleanup** adds up to 12 dB with a peak
+  limiter when noise removal is active at nonzero strength.
 - **Record sample** captures up to 10 seconds of the active client/PC mic into memory.
   Stop to generate aligned Original/Processed versions. The playback bar provides
-  play/pause and seeking. Switching versions preserves position; effect changes
+  play/pause and seeking. Switching versions preserves position. Effect changes
   re-render the processed recording on a separate worker. Playback uses the PC's
   default output (and reaches the phone if that device is being streamed).
 - Closing AudioBridge discards recordings. They are not saved or uploaded.
 
-Settings persist in the existing `audiobridge_settings.txt` beside the Windows
-executable; Linux stores settings under its XDG server data directory.
+The Windows server saves settings in `audiobridge_settings.txt` beside the
+executable. Linux uses its XDG server data directory.
+
+If **Effects unavailable** appears, the server passes microphone audio through
+unprocessed. Check `[VOICE]` entries in `audiobridge.log` beside the executable.
+For an optional model or GPU failure, try a bundled CPU model such as
+DeepFilterNet3. For missing files, restore the DLLs and `voice-models/` from
+the same release, then relaunch the server.
 
 ## Build and verification
 
 CMake fetches ONNX Runtime DirectML **1.24.4** and DirectML **1.15.4** for
 Windows x64 with archive checksums. The standard-library-only `voice_models.py`
 fetches pinned DeepFilterNet, FastEnhancer, DPDFNet and Silero models/notices
-and verifies model bytes. The v5 and v6 checkpoints are copied from `models/`;
-the OpenAL Tiny and FastEnhancer OpenAL checkpoints are embedded in the Windows
-executable (bundled as model files on Linux). Python is needed at build time,
-not at runtime. Keep `onnxruntime.dll`, `onnxruntime_providers_shared.dll`,
-`DirectML.dll` and the complete `voice-models/` beside `audiobridge-server.exe`.
+and verifies model bytes. The v5 and v6 checkpoints are copied from `models/`.
+The OpenAL Tiny and FastEnhancer OpenAL checkpoints are embedded in the Windows
+executable (bundled as model files on Linux). Python is only needed at build
+time. Keep `onnxruntime.dll`, `onnxruntime_providers_shared.dll`, `DirectML.dll`
+and the complete `voice-models/` beside `audiobridge-server.exe`.
 Windows ARM and 32-bit builds are not supported by this runtime package.
 Preserve the model notices and `licenses/onnxruntime/`, `licenses/directml/`
-when distributing the build. The Linux CPU/CUDA runtime is ONNX Runtime 1.24.4;
-other supported providers require a compatible external build.
+when distributing the build. The Windows ZIP collects the model notices in
+`licenses/voice-models/`. The Linux CPU/CUDA runtime is ONNX Runtime 1.24.4.
+Other supported providers require a compatible external build.
+
+After configuring the Windows server from the repository root, run the
+following commands. CMake registers `voice_ui` when it finds Node.js during
+configuration.
 
 ```powershell
 cmake --build windows/build --config Release --target audiobridge voice_effects_test
@@ -117,16 +150,16 @@ ctest --test-dir windows/build -C Release -R voice_ --output-on-failure
 The real-model regression checks cover arbitrary phone packet sizes, bypass,
 high-pass response, aligned strength mixing, VAD closure/reset, recording,
 re-rendering, and missing-model passthrough. Inference is kept off the network
-thread. The live input queue is bounded to 100 ms; overflow drops stale samples
+thread. The live input queue is bounded to 100 ms. Overflow drops stale samples
 and resets model state. Ownership changes reset model history and finish an
 active recording so unrelated phones are not combined. The UI reports effect
 load/inference failures and retains unprocessed microphone return.
 Output is delivered in at most 512-sample batches to stay within the native
-microphone's packet limit. Audio during output-device reconfiguration is dropped
-rather than blocking the encrypted network callback.
+microphone's packet limit. During output-device reconfiguration, the server
+drops audio to keep the encrypted network callback responsive.
 
-This does not establish phone-to-PC latency, subjective quality, Bluetooth
-routing, or acoustic echo performance; verify those with your phone and a call.
+Verify phone-to-PC latency, subjective quality, Bluetooth routing and acoustic
+echo separately with your phone and a call.
 
 ## Dependencies and model sources
 
